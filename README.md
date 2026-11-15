@@ -14,7 +14,7 @@ Script menggunakan `@match` untuk `www.rumah123.com` dan `rumah123.com`. Untuk d
 
 1. Paste teks owner/WhatsApp ke **Data listing mentah**, lalu klik **Parse Listing**. Parse ulang memulai data properti baru: override Quick Fill, USP, dan highlight manual dari listing sebelumnya dihapus; nilai tanpa hasil parse kembali ke default yang tersedia atau kosong.
 2. Periksa **Parsed Data** dan lengkapi atau koreksi nilai di **Quick Fill**. Nilai Quick Fill manual menjadi prioritas atas hasil parser.
-3. Pilih USP dan description highlight yang benar untuk properti tersebut. Isi deskripsi asli bila ada.
+3. Periksa teks deskripsi yang otomatis disalin dari **Data listing mentah**, lalu pilih USP dan description highlight yang benar untuk properti tersebut.
 4. Klik **Fill Current Page** untuk mengisi halaman yang sedang terbuka. **Fill & Next** mengisi, memeriksa field kritis yang diketahui, lalu menekan **Selanjutnya** jika aman.
 5. Review seluruh listing dan unggah foto secara manual. Klik **Simpan Iklan** sendiri setelah siap.
 
@@ -26,7 +26,7 @@ Parser mengenali contoh label seperti `Luas Tanah`, `LT`, `Panjang Tanah`, `Leba
 
 Gunakan baris eksplisit seperti `Co-broke: ya` atau `Co-broke: tidak` bila ingin menentukan statusnya. Co-broke default OFF. Lokasi ditarik dari teks setelah `di` pada baris judul, lalu dicocokkan dengan daftar Area/Kota/Provinsi dari sheet `data_area`. Kolom pencarian lokasi memakai nama area yang paling cocok: `Taman Borobudur Semarang Barat` menjadi area `Semarang Barat` dan nama jalan `Taman Borobudur`; `Graha Padma Semarang Barat` menjadi area `Graha Padma` dan nama jalan `Graha Padma`; `[Kelurahan] Genuk` menjadi area `Genuk`. Nama jalan dipilih dari dropdown hasil pencarian; bila tidak ada bagian awal yang terdeteksi, script memakai area pencarian untuk memilih hasil pertama.
 
-Jika listing memiliki deskripsi naratif, Anda bisa menuliskannya di bagian `Deskripsi:` atau mengisinya langsung pada **Deskripsi asli (opsional)**. Parser tidak mengubah teks umum seperti “strategis” menjadi USP atau fakta lokasi.
+Seluruh teks di **Data listing mentah** disalin apa adanya sebagai dasar deskripsi, termasuk judul dan baris spesifikasi. Anda bisa mengeditnya di kolom **Deskripsi / teks listing** setelah Parse Listing. Parser tidak mengubah teks umum seperti “strategis” menjadi USP atau fakta lokasi.
 
 ## Quick Fill, USP, dan deskripsi
 
@@ -49,8 +49,8 @@ Jika listing memiliki deskripsi naratif, Anda bisa menuliskannya di bagian `Desk
 - Kolom Quick Fill yang kosong tidak menghapus default tersebut; Hadap tidak ditebak dan perlu disebutkan di data atau dipilih manual.
 - **Fasilitas Rumah** dan **Fasilitas Perumahan** terbuka secara default. Teras otomatis dicentang pada Fasilitas Rumah dan Akses Parkir pada Fasilitas Perumahan. Keduanya dapat diubah sebelum Fill. Fasilitas Perumahan juga mencakup Keamanan 24 jam, Masjid, Taman, Kolam Renang, CCTV, One Gate System, Taman Bermain, Tempat Laundry, dan Jogging Track.
 - Judul otomatis menggabungkan tipe properti, jumlah lantai untuk properti selain Apartemen, USP/highlight terpilih, dan lokasi hingga 65 karakter; teks `Dijual`/`Disewa` tidak dimasukkan. Isi **Judul iklan** di Quick Fill untuk mengganti judul otomatis.
-- Preview deskripsi mempertahankan deskripsi asli dan hanya menambahkan USP serta description highlight terpilih pada bagian `Keunggulan:`. Jika deskripsi asli kosong, script tidak menyusun deskripsi dari spesifikasi hasil parsing; preview hanya berisi keunggulan yang dipilih.
-- **Siap Huni** dan **Bebas Banjir** dicentang sebagai USP utama default untuk Rumah. Untuk tipe **Tanah**, **Siap Huni** tidak dicentang otomatis; **Bebas Banjir** tetap menjadi default. USP yang disebutkan eksplisit di listing atau dipilih manual tetap dipertahankan. USP yang dipilih dapat ditambahkan di bagian `Keunggulan:` pada deskripsi. Pilihan **Tambahkan USP Rumah123 ke deskripsi** aktif secara default; pilihan USP tetap dapat diedit.
+- Preview deskripsi mempertahankan seluruh teks listing mentah dan menambahkan USP serta description highlight terpilih di bagian `Unggulan:`. Teks tidak dirangkai ulang dari hasil parsing spesifikasi.
+- **Siap Huni** dan **Bebas Banjir** dicentang sebagai USP utama default untuk Rumah. Untuk tipe **Tanah**, **Siap Huni** tidak dicentang otomatis; **Bebas Banjir** tetap menjadi default. USP yang disebutkan eksplisit di listing atau dipilih manual tetap dipertahankan. USP yang dipilih dapat ditambahkan di bagian `Unggulan:` pada deskripsi. Pilihan **Tambahkan USP Rumah123 ke deskripsi** aktif secara default; pilihan USP tetap dapat diedit.
 - Highlight preset maupun custom masuk ke deskripsi saja. Teks asli dipertahankan; tambahan dideduplikasi tanpa membedakan kapitalisasi. Batas deskripsi adalah 2200 karakter. Bila tambahan tidak muat, preview memberi tahu jumlah highlight yang dilewati.
 
 ## Debug Mode

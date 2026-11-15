@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HEPI Rumah123 Helper
 // @namespace    https://hepi.local/userscripts
-// @version      1.8.0
+// @version      1.8.1
 // @description  Bantu mengisi listing Rumah123 melalui DOM/UI. Tidak pernah menyimpan atau menerbitkan iklan.
 // @updateURL    https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
@@ -14,7 +14,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.8.0';
+  const VERSION = '1.8.1';
 
   const CONFIG = {
     storageKey: 'hepi_r123_helper',
@@ -1166,13 +1166,13 @@
     }
     let included = [];
     for (const item of additions) {
-      const heading = value.trim() ? '\n\nKeunggulan:\n' : 'Keunggulan:\n';
+      const heading = value.trim() ? '\n\nUnggulan:\n' : 'Unggulan:\n';
       const candidate = value + heading + included.concat(item).map((entry) => '• ' + entry).join('\n');
       if (candidate.length > CONFIG.descriptionLimit) break;
       included.push(item);
     }
     const omitted = additions.length - included.length;
-    if (included.length) value += (value.trim() ? '\n\nKeunggulan:\n' : 'Keunggulan:\n') + included.map((entry) => '• ' + entry).join('\n');
+    if (included.length) value += (value.trim() ? '\n\nUnggulan:\n' : 'Unggulan:\n') + included.map((entry) => '• ' + entry).join('\n');
     return { value, omitted, warning: omitted ? omitted + ' highlight tidak dimasukkan karena batas ' + CONFIG.descriptionLimit + ' karakter.' : '' };
   }
 
@@ -2433,7 +2433,7 @@
             <label class="field" id="price-type-field" style="display:none">Tipe Harga<select id="q-priceType"><option value="">(tidak diubah)</option><option value="TOTAL">Total</option><option value="PER_SQUAREMETER">/m²</option></select></label>
             <label class="check"><input type="checkbox" id="q-negotiable"> Bisa Nego</label><label class="check"><input type="checkbox" id="q-coBroke"> Co-broke</label>
             <label class="field">Judul iklan<input type="text" id="q-title"></label>
-            <label class="field">Deskripsi asli (opsional)</label><textarea class="small" id="original-description" placeholder="Isi deskripsi asli tanpa highlight"></textarea>
+            <label class="field">Deskripsi / teks listing</label><textarea class="small" id="original-description" placeholder="Otomatis diisi dari Data listing mentah setelah Parse Listing"></textarea>
             <div id="electric-warning"></div>
           </div></details>
           <details open><summary>USP UTAMA</summary><div class="section" id="usp-main"></div></details>
@@ -2492,7 +2492,7 @@
       state.selectedUSP = Array.from(new Set(defaultUSPsForType(state.parsedListing.propertyType || CONFIG.preset.propertyType).concat(state.parsedListing.selectedUSP || [])));
       state.descriptionHighlights = [];
       state.customHighlights = [];
-      state.settings.originalDescription = state.parsedListing.description || '';
+      state.settings.originalDescription = state.rawListing.trim();
       clearResults();
       setWarnings([]);
       saveState();
