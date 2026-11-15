@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HEPI Rumah123 Helper
 // @namespace    https://hepi.local/userscripts
-// @version      1.8.1
+// @version      1.8.2
 // @description  Bantu mengisi listing Rumah123 melalui DOM/UI. Tidak pernah menyimpan atau menerbitkan iklan.
 // @updateURL    https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
@@ -14,7 +14,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.8.1';
+  const VERSION = '1.8.2';
 
   const CONFIG = {
     storageKey: 'hepi_r123_helper',
@@ -754,9 +754,14 @@
   }
 
   function parsePriceType(text) {
-    const lines = String(text || '').split(/\r?\n/).map((line) => normalizeText(line).replace(/m\^2/gi, 'm2').replace(/²/g, '2'));
-    const perSquareMeter = /(?:\/\s*(?:m2|meter\s*(?:persegi|2))\b|\bper\s*(?:m2|meter\s*(?:persegi|2))\b|\bpermeter\s*(?:persegi|2)\b)/i;
-    if (lines.some((line) => perSquareMeter.test(line))) return 'PER_SQUAREMETER';
+    const lines = String(text || '').split(/\r?\n/).map((line) => normalizeText(line)
+      .replace(/\b(m|meter|metre|mtr)\s*\^\s*2\b/gi, '$1 2')
+      .replace(/²/g, '2'));
+    const meterUnit = String.raw`(?:m(?:\s*2)?|meter(?:\s*(?:persegi|2))?|metre(?:\s*(?:persegi|2))?|mtr\.?\s*(?:2)?)`;
+    const perSquareMeter = new RegExp(String.raw`(?:\/\s*${meterUnit}(?=$|[^a-z])|\bper[\s-]*${meterUnit}(?=$|[^a-z]))`, 'i');
+    const bareSquareMeter = /\b(?:m\s*2|meter\s*(?:persegi|2)|metre\s*(?:persegi|2)|mtr\s*2)\b/i;
+    if (lines.some((line) => perSquareMeter.test(line)
+      || (/\b(?:tipe\s*harga|price\s*type|harga|price)\b/i.test(line) && bareSquareMeter.test(line)))) return 'PER_SQUAREMETER';
     if (lines.some((line) => ((/\b(?:tipe\s*harga|price\s*type|harga|price)\b/i.test(line) && /\btotal\b/i.test(line)) || /^total\b/i.test(line)))) return 'TOTAL';
     return '';
   }
