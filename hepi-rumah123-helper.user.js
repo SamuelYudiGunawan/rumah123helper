@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HEPI Rumah123 Helper
 // @namespace    https://hepi.local/userscripts
-// @version      1.9.0
+// @version      1.9.1
 // @description  Bantu mengisi listing Rumah123 melalui DOM/UI. Tidak pernah menyimpan atau menerbitkan iklan.
 // @updateURL    https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
@@ -618,7 +618,7 @@
     ["Lamper", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
     ["Supriyadi", ["Dekat Akses Tol Gayamsari", "Dekat USM", "Dekat Siloam Hospitals", "Dekat UPGRIS", "Dekat Masjid Agung Jawa Tengah"]],
     ["Gunungpati|Gunung Pati", ["Dekat Semesta Bilingual Boarding School"]],
-    ["Hilago BSB|Hilago", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Hilago BSB|Hilago|Hillago", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
     ["Greenwood|Green Wood", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Untag"]],
     ["Meteseh", ["Dekat UNDIP Tembalang", "Dekat RS Nasional Diponegoro"], {"avoid": "Boja"}],
     ["Alton", ["Dekat UNDIP"]],
@@ -1103,19 +1103,37 @@
     return record ? record.city : '';
   }
 
-  // Teks yang diketik ke pencarian lokasi Rumah123: area + kota (mis. "Genuk Semarang"),
-  // supaya hasil yang dipilih memang berada di kota tersebut. Kota diambil dari area yang
-  // dikenali, lalu kota yang disebut di listing, lalu Kota default.
-  function locationSearchText(area, data) {
+  // Kota listing: dari area yang dikenali, lalu kota yang disebut di listing, lalu Kota default.
+  function listingCity(area, data) {
     const name = String(area || '').trim();
-    if (!name) return '';
-    const raw = String(data && data.locationRaw || '');
-    const context = [name, raw].join(' ');
-    const record = findLocationArea(name, context);
+    const context = [name, String(data && data.locationRaw || '')].join(' ');
+    const record = name ? findLocationArea(name, context) : null;
     const mentioned = mentionedCities(context);
-    const city = record ? record.city : mentioned.length ? cityDisplayName(mentioned[0]) : String(prefs.defaultCity || '').trim();
+    return record ? record.city : mentioned.length ? cityDisplayName(mentioned[0]) : String(prefs.defaultCity || '').trim();
+  }
+
+  // Teks yang diketik ke pencarian Nama Jalan: nama jalan + kota (mis. "Jl. Puri Anjasmoro
+  // Semarang"), supaya jalan yang dipilih memang berada di kota tersebut. Pencarian Lokasi
+  // tetap memakai nama area saja.
+  function streetSearchText(street, data) {
+    const name = String(street || '').trim();
+    if (!name) return '';
+    const city = listingCity(data && data.locationQuery, data);
     if (!city || phrasePosition(name, city) >= 0) return name;
     return name + ' ' + city;
+  }
+
+  // Lokasi pencarian listing BSB: semua cluster BSB (Naraya, Hilago, Miles, ...) dicari sebagai
+  // "BSB City", kecuali BSB Village yang berada di Mijen. Kata "dekat BSB" tidak dihitung.
+  let bsbPhrases = null;
+  function bsbLocationArea(value) {
+    const text = presetMatchText(value).replace(/\b(?:dekat|dkt|sebelah|samping|belakang|depan|seberang|menuju)\b.*$/, '').trim();
+    if (!text) return '';
+    if (phrasePosition(text, 'bsb village') >= 0) return 'Mijen';
+    if (!bsbPhrases) {
+      bsbPhrases = ['bsb', 'bukit semarang baru'].concat(AREA_PRESETS.filter((preset) => / bsb$/i.test(preset.area)).flatMap((preset) => preset.phrases));
+    }
+    return bsbPhrases.some((phrase) => phrasePosition(text, phrase) >= 0) ? 'BSB City' : '';
   }
 
   function rawPhraseRange(source, phrase) {
@@ -1157,15 +1175,28 @@
       const range = rawPhraseRange(location, item.area);
       if (range && range.end <= cutoff && /[,;]/.test(location.slice(range.end, cutoff))) cutoff = range.start;
     });
-    return String(location).slice(0, cutoff)
+    const clean = (value) => value
       .replace(/^\s*\[[^\]]+\]\s*/, '')
       .replace(/^\s*(?:kelurahan|kecamatan|kel\.?|kec\.?|area|cluster)\b[\s,:-]*/i, '')
       .replace(/[,;]+$/g, '')
       .trim();
+    const bare = (value) => /^(?:jl|jln|jalan|gg|gang)\.?(?:\s*raya)?$/i.test(value);
+    let street = clean(String(location).slice(0, cutoff));
+    if (!bare(street)) return street;
+    // "Jl Semeru Gajahmungkur": nama area sekaligus nama jalannya, jadi ikut dipakai ("Jl Semeru").
+    const next = matches.map((item) => rawPhraseRange(location, item.area))
+      .filter((range) => range && range.start >= cutoff)
+      .sort((a, b) => a.start - b.start || b.end - a.end)[0];
+    if (next) street = clean(String(location).slice(0, next.end));
+    // Masih "Jl Raya" saja ("Jl.Raya Pantura, Petarukan"): pakai teks sampai koma pertama.
+    if (bare(street)) street = clean(String(location).split(/[,;]/)[0]);
+    return street;
   }
 
   function normalizeLocationQuery(value) {
     const raw = String(value || '').replace(/[,.!?;]+$/g, '').trim();
+    const bsbArea = bsbLocationArea(raw);
+    if (bsbArea) return bsbArea;
     const area = findLocationArea(raw, raw);
     return area ? area.area : raw;
   }
@@ -2325,7 +2356,7 @@
     return result(field + 'Unit', 'm²', ok, ok ? '' : 'Satuan m² untuk ' + (field === 'landArea' ? 'Luas Tanah' : 'Luas Bangunan') + ' tidak dapat dipilih.', true);
   }
 
-  async function fillStreet(value, locationQuery) {
+  async function fillStreet(value, locationQuery, data) {
     const input = queryVisible('input[placeholder="Contoh: Jalan Merdeka"]');
     if (!input) return result('street', value || '', false, 'Field pencarian nama jalan tidak ditemukan.', false);
     if (input.disabled) {
@@ -2339,19 +2370,26 @@
     const search = dropdown() && queryVisible('input[placeholder="Silahkan melakukan pencarian di sini"]', dropdown());
     if (!search) return result('street', value || '', false, 'Dropdown nama jalan tidak terbuka.', false);
     const rows = () => Array.from((dropdown() || document).querySelectorAll('img[alt]')).filter((image) => visible(image) && image.alt.trim());
-    const searchTerms = Array.from(new Set([value, locationQuery].map((item) => String(item || '').trim()).filter(Boolean)));
-    if (!searchTerms.length) searchTerms.push('');
+    // Yang diketik: nama jalan + kota ("Jl. Puri Anjasmoro Semarang"), lalu area + kota bila tidak
+    // ada hasil. Baris hasil cukup memuat kata nama jalan/area; yang juga memuat kota diutamakan.
+    const searchData = Object.assign({}, data || {}, { locationQuery });
+    const city = listingCity(locationQuery, searchData);
+    const cityKey = normalizeText(city);
+    const searchTerms = Array.from(new Set([value, locationQuery].map((item) => String(item || '').trim()).filter(Boolean)))
+      .map((item) => ({ typed: streetSearchText(item, searchData), match: item }));
+    if (!searchTerms.length) searchTerms.push({ typed: '', match: '' });
     let choices = [];
     let searchTerm = '';
     for (const term of searchTerms) {
-      searchTerm = term;
-      if (term) setReactInput(search, term, false);
+      searchTerm = term.typed;
+      if (term.typed) setReactInput(search, term.typed, false);
       await new Promise((resolve) => setTimeout(resolve, 500));
-      const tokens = normalizeText(term).split(/[^a-z0-9]+/).filter((token) => token.length > 1);
+      const tokens = normalizeText(term.match).split(/[^a-z0-9]+/).filter((token) => token.length > 1);
       const matchingRows = () => rows().filter((image) => tokens.every((token) => normalizeText(image.alt).includes(token)));
-      await waitUntil(() => matchingRows().length > 0 || (!term && rows().length > 0), Math.min(CONFIG.timeout, 3500));
+      await waitUntil(() => matchingRows().length > 0 || (!term.typed && rows().length > 0), Math.min(CONFIG.timeout, 3500));
       choices = matchingRows();
-      if (!choices.length && !term) choices = rows();
+      if (!choices.length && !term.typed) choices = rows();
+      if (cityKey) choices.sort((a, b) => Number(phrasePosition(b.alt, cityKey) >= 0) - Number(phrasePosition(a.alt, cityKey) >= 0));
       if (choices.length) break;
     }
     if (!choices.length) return result('street', searchTerm, false, 'Tidak ada hasil nama jalan yang bisa dipilih.', false);
@@ -2445,10 +2483,12 @@
   }
 
   // query boleh berisi kota (mis. "Tanah Mas Semarang"); areaName adalah nama area yang dicari.
-  function findSuggestion(query, scope, areaName) {
+  function findSuggestion(query, scope, areaName, preferredCity) {
     const tokens = normalizeText(query).split(/[^a-z0-9]+/).filter((part) => part.length > 1);
     if (!tokens.length) return null;
     const root = scope || document;
+    const cityKey = normalizeText(preferredCity);
+    const cityBonus = (text) => (cityKey && phrasePosition(text, cityKey) >= 0 ? 5 : 0);
     const expectedName = normalizeText(areaName) || tokens[0];
     const expectedTokens = expectedName.split(/[^a-z0-9]+/).filter((part) => part.length > 1);
     const contextTokens = areaName ? tokens.filter((token) => !expectedTokens.includes(token)) : tokens.slice(1);
@@ -2457,7 +2497,7 @@
       const text = visibleText(row);
       if (!text || text.length > 320 || !/\barea\b/.test(text) || !tokens.every((token) => text.includes(token))) return;
       const name = normalizeText((row.querySelector('img[alt]') && row.querySelector('img[alt]').alt) || text.split(/\n/)[0]);
-      const score = name === normalizeText(query) ? 120 : name === expectedName ? 110 : name.startsWith(expectedName + ' ') ? 70 : name.startsWith(expectedName) ? 50 : 0;
+      const score = (name === normalizeText(query) ? 120 : name === expectedName ? 110 : name.startsWith(expectedName + ' ') ? 70 : name.startsWith(expectedName) ? 50 : 0) + cityBonus(text);
       candidates.push({ target: row, score, size: text.length });
     });
     Array.from(root.querySelectorAll('img[alt]')).filter((image) => visible(image)).forEach((image) => {
@@ -2477,7 +2517,7 @@
       const isArea = /\barea\b/.test(rowText);
       if (!nameMatches || (!isArea && !contextualMatch)) return;
       // Baris yang juga memuat kota yang dicari diutamakan.
-      const score = (name === expectedName ? 100 : name.startsWith(expectedName + ' ') ? 70 : 50) + (contextualMatch ? 5 : 0);
+      const score = (name === expectedName ? 100 : name.startsWith(expectedName + ' ') ? 70 : 50) + (contextualMatch ? 5 : 0) + cityBonus(rowText);
       candidates.push({ target: row, score, size: rowText.length });
     });
     candidates.sort((a, b) => b.score - a.score || a.size - b.size);
@@ -2612,18 +2652,21 @@
       const structuredOk = await fillStructuredLocation(query, data);
       return result('location', query, structuredOk, structuredOk ? '' : 'Popup pencarian lokasi tidak membuka input pencarian.', true);
     }
-    const searchText = locationSearchText(query, data);
+    // Yang diketik hanya nama area (mis. "BSB City", "Genuk"); bila ada beberapa hasil dengan
+    // nama sama, baris yang memuat kota listing diutamakan.
+    const searchText = query;
+    const city = listingCity(query, data);
     searchInput.focus();
     setReactInput(searchInput, searchText, false);
     const popup = locationDropdown();
-    const appeared = await waitUntil(() => findSuggestion(searchText, popup, query), CONFIG.timeout);
-    const suggestion = appeared && findSuggestion(searchText, popup, query);
+    const appeared = await waitUntil(() => findSuggestion(searchText, popup, query, city), CONFIG.timeout);
+    const suggestion = appeared && findSuggestion(searchText, popup, query, city);
     if (!suggestion) {
       const structuredOk = await fillStructuredLocation(query, data);
       return result('location', searchText, structuredOk, structuredOk ? '' : 'Suggestion lokasi tidak terdeteksi dan fallback Provinsi/Kota/Area gagal untuk "' + searchText + '".', true);
     }
     clickElement(suggestion);
-    await waitUntil(() => !findSuggestion(searchText, locationDropdown(), query), 1800);
+    await waitUntil(() => !findSuggestion(searchText, locationDropdown(), query, city), 1800);
     let ok = await waitUntil(() => hasPopulatedLocation(), CONFIG.timeout);
     if (!ok) ok = await fillStructuredLocation(query, data);
     if (ok) log('Memilih suggestion lokasi ' + searchText);
@@ -3047,7 +3090,7 @@
     }
     await fillUSPs();
     // Jalan uses a remote suggestion search that can take several seconds. Fill the rest first.
-    if (locationReady) await fillStreet(data.street || '', data.locationQuery);
+    if (locationReady) await fillStreet(data.street || '', data.locationQuery, data);
   }
 
   const RENT_PERIOD_KEYWORDS = { Tahun: ['tahun', 'year'], Bulan: ['bulan', 'month'], Minggu: ['minggu', 'week'], Hari: ['hari', 'day'] };
