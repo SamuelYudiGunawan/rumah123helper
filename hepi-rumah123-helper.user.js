@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HEPI Rumah123 Helper
 // @namespace    https://hepi.local/userscripts
-// @version      1.8.2
+// @version      1.9.0
 // @description  Bantu mengisi listing Rumah123 melalui DOM/UI. Tidak pernah menyimpan atau menerbitkan iklan.
 // @updateURL    https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
@@ -14,7 +14,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.8.2';
+  const VERSION = '1.9.0';
 
   const CONFIG = {
     storageKey: 'hepi_r123_helper',
@@ -59,6 +59,12 @@
   function defaultUSPsForType(propertyType) {
     const defaults = CONFIG.defaults.selectedUSP.slice();
     return normalizeText(propertyType) === 'tanah' ? defaults.filter((item) => item !== 'Siap Huni') : defaults;
+  }
+
+  // USP otomatis: default per tipe, USP yang disebut di teks listing, lalu USP dari preset area.
+  function autoUSPs(propertyType, parsed, areaPreset) {
+    return Array.from(new Set(defaultUSPsForType(propertyType)
+      .concat(parsed && parsed.selectedUSP || [], areaPreset && areaPreset.usps || [])));
   }
 
   // Area names and city context are derived from the supplied data_area workbook.
@@ -541,6 +547,264 @@
     cityNormalized: normalizeText(city),
     provinceNormalized: normalizeText(province)
   })));
+  const LOCATION_CITY_NAMES = Array.from(new Set(LOCATION_AREA_RECORDS.map((record) => record.cityNormalized)));
+
+  // Preset highlight per area Semarang: disusun dari jarak garis lurus ke landmark, lalu dicek dan
+  // disetujui tim (2 Des 2026); nama gerbang tol ditulis tanpa kurung. Format: [nama|alias|..., [highlight, ...], aturan]. Area tanpa
+  // highlight tetap dicantumkan supaya "Jatisari Mijen" tidak mengambil preset Mijen.
+  const AREA_PRESET_SOURCE = [
+    ["Tanah Mas|Tanahmas", ["Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Hermina Pandanaran", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Puri Anjasmoro", ["Dekat Akses Tol Krapyak", "Dekat BINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Graha Padma", ["Dekat Akses Tol Krapyak", "Dekat UIN Walisongo", "Dekat Bandara Ahmad Yani", "Dekat RSUD Adhyatma (Tugurejo)", "Dekat Sekolah Karangturi"]],
+    ["Citragrand|Citra Grand", ["Dekat Akses Tol Tembalang", "Dekat Unimus", "Dekat RSUD KRMT Wongsonegoro", "Dekat Gandhi Memorial School (GMIS)", "Dekat UNDIP Tembalang"]],
+    ["Bukit Sari", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Nasional Diponegoro", "Dekat Bina Bangsa School"]],
+    ["KIC Gatsu|KIC|Kawasan Industri Candi", ["Dekat Akses Tol Krapyak"]],
+    ["Semarang Indah", ["Dekat BINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Candi Golf", ["Dekat Akses Tol Jatingaleh", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Tlogosari|Telogosari", ["Dekat Akses Tol Gayamsari", "Dekat USM", "Dekat RS Panti Wilasa Citarum", "Dekat UPGRIS", "Dekat Masjid Agung Jawa Tengah"]],
+    ["Plamongan Indah", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Majapahit", ["Dekat Unimus", "Dekat Transmart Majapahit"]],
+    ["MT Haryono|M T Haryono", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Permata Puri", ["Dekat Akses Tol Krapyak"]],
+    ["Gajah Raya", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat PIP Semarang"]],
+    ["Pandanaran Hills", ["Dekat Akses Tol Tembalang", "Dekat Unimus", "Dekat RSUD KRMT Wongsonegoro", "Dekat Gandhi Memorial School (GMIS)", "Dekat UNDIP Tembalang"]],
+    ["Paramount Village|Paramount", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat Untag"]],
+    ["Miles BSB|Miles", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Pudak Payung", ["Dekat Akses Tol Banyumanik", "Dekat RS Hermina Banyumanik", "Dekat Pagoda Watugong"]],
+    ["Sri Rejeki", ["Dekat Akses Tol Krapyak", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat UIN Walisongo"]],
+    ["Griya Lestari", []],
+    ["Forest Hill BSB|Forest Hill", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Graha Wahid", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital"]],
+    ["Jangli", ["Dekat Akses Tol Tembalang", "Dekat UNDIP Tembalang", "Dekat RS Nasional Diponegoro", "Dekat Gandhi Memorial School (GMIS)", "Dekat Polines"]],
+    ["Kedungmundu|Kedung Mundu", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["BSB Village", []],
+    ["Pusponjolo", ["Dekat Akses Tol Krapyak", "Dekat BINUS"]],
+    ["Tlogomulyo|Telogomulyo", ["Dekat Akses Tol Gayamsari"]],
+    ["Ngesrep", ["Dekat Akses Tol Jatingaleh", "Dekat Polines", "Dekat RS Nasional Diponegoro", "Dekat Bina Bangsa School", "Dekat Poltekkes Kemenkes"]],
+    ["Telagabodas|Telaga Bodas|Tlaga Bodas", ["Dekat Akses Tol Jatingaleh"]],
+    ["Palebon", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital", "Dekat USM"]],
+    ["Ivy Park BSB|Ivy Park", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Abdulrahman Saleh|Abdul Rahman Saleh|Abdurrahman Saleh|Abdurahman Saleh", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat UIN Walisongo"]],
+    ["Gatot Subroto Ungaran|Gatot Subroto", ["Dekat Akses Tol Ungaran", "Dekat RSUD dr. Gondo Suwarno Ungaran"], {"requires": "Ungaran"}],
+    ["Gatot Subroto Semarang|Gatot Subroto", ["Dekat Akses Tol Krapyak", "Dekat UIN Walisongo", "Dekat Bandara Ahmad Yani", "Dekat RSUD Adhyatma (Tugurejo)", "Dekat Sekolah Karangturi"], {"avoid": "Ungaran"}],
+    ["Puspowarno", ["Dekat Akses Tol Krapyak", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RS Columbia Asia"]],
+    ["Victoria Highland BSB|Victoria Highland", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Graha Taman Bunga BSB|Graha Taman Bunga", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Beringin", ["Dekat UIN Walisongo", "Dekat RSUD Adhyatma (Tugurejo)"], {"avoid": "Kab Semarang|Kabupaten Semarang"}],
+    ["Tembalang", ["Dekat Akses Tol Banyumanik", "Dekat UNDIP Tembalang", "Dekat RS Nasional Diponegoro", "Dekat Polines"]],
+    ["Tamansari Majapahit|Taman Sari Majapahit", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Woltermonginsidi|Wolter Monginsidi|Wolter Mongisidi", ["Dekat Akses Tol Gayamsari", "Dekat USM", "Dekat UPGRIS"]],
+    ["Arteri Soekarno Hatta|Arteri Sukarno Hatta", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital"]],
+    ["Citrasun Garden|Citrasun|Citra Sun", ["Dekat Akses Tol Jatingaleh", "Dekat UNDIP"]],
+    ["Pucang Gading|Pucanggading", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Sendangmulyo|Sendang Mulyo", ["Dekat Unimus", "Dekat RSUD KRMT Wongsonegoro"]],
+    ["Gajahmungkur|Gajah Mungkur", ["Dekat Akses Tol Jatingaleh", "Dekat Untag", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School", "Dekat Unika Soegijapranata"]],
+    ["Madukoro", ["Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RS Hermina Pandanaran", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Ngaliyan", ["Dekat Akses Tol Krapyak", "Dekat UIN Walisongo", "Dekat Bandara Ahmad Yani", "Dekat RSUD Adhyatma (Tugurejo)"]],
+    ["Wologito", ["Dekat Akses Tol Krapyak", "Dekat UIN Walisongo", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat Unwahas"]],
+    ["DR Cipto|Dokter Cipto", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Mal Ciputra", "Dekat RS Panti Wilasa Dr. Cipto", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Pandanaran", ["Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RS Hermina Pandanaran", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Papandayan", ["Dekat Akses Tol Jatingaleh", "Dekat Unika Soegijapranata", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Untung Suropati|Untung Surapati", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat Untag"]],
+    ["Bukit Kencana Jaya", ["Dekat Akses Tol Banyumanik", "Dekat UNDIP Tembalang", "Dekat RS Nasional Diponegoro"]],
+    ["Pondok Indraprasta", ["Dekat Tengah Kota"]],
+    ["Puspogiwang", ["Dekat Akses Tol Krapyak", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Rejosari", []],
+    ["Salatiga", []],
+    ["Jatisari", []],
+    ["Graha Taman Pelangi BSB|Graha Taman Pelangi", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Mangunharjo", ["Dekat Akses Tol Tembalang", "Dekat UNDIP Tembalang", "Dekat RSUD KRMT Wongsonegoro", "Dekat Unimus"]],
+    ["Soekarno Hatta|Sukarno Hatta", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital", "Dekat USM"]],
+    ["Lamper", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Supriyadi", ["Dekat Akses Tol Gayamsari", "Dekat USM", "Dekat Siloam Hospitals", "Dekat UPGRIS", "Dekat Masjid Agung Jawa Tengah"]],
+    ["Gunungpati|Gunung Pati", ["Dekat Semesta Bilingual Boarding School"]],
+    ["Hilago BSB|Hilago", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Greenwood|Green Wood", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Untag"]],
+    ["Meteseh", ["Dekat UNDIP Tembalang", "Dekat RS Nasional Diponegoro"], {"avoid": "Boja"}],
+    ["Alton", ["Dekat UNDIP"]],
+    ["Gaia Residence", []],
+    ["Lamper Tengah", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Kenconowungu", ["Dekat Akses Tol Krapyak", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Anggrek", []],
+    ["Kalicari", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Klipang", ["Dekat RSUD KRMT Wongsonegoro"]],
+    ["Karangrejo|Karang Rejo", ["Dekat Akses Tol Jatingaleh", "Dekat Unika Soegijapranata", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Jend Sudirman|Jendral Sudirman|Jenderal Sudirman", []],
+    ["Pleburan", ["Dekat Akses Tol Gayamsari", "Dekat UNDIP Pleburan", "Dekat Mal Ciputra", "Dekat RS Roemani Muhammadiyah", "Dekat PIP Semarang"]],
+    ["Bangetayu", []],
+    ["Kanguru", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Pinnacle Pandanaran|Pinnacle", ["Tengah Kota"]],
+    ["Graha Estetika", ["Dekat Akses Tol Banyumanik", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Nasional Diponegoro", "Dekat Polines"]],
+    ["Bukit Wahid", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat Untag"]],
+    ["Manyaran", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat Untag"]],
+    ["Muktiharjo", ["Dekat Akses Tol Kaligawe", "Dekat USM", "Dekat RS Panti Wilasa Citarum", "Dekat Pelabuhan Tanjung Emas", "Dekat UPGRIS"]],
+    ["Medoho", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Mal Ciputra", "Dekat Siloam Hospitals", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Candi Kalasan", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RS Columbia Asia", "Dekat UIN Walisongo"]],
+    ["Kedungmundu Raya|Kedung Mundu Raya", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital"]],
+    ["Tegalsari|Tegal Sari", ["Dekat Akses Tol Jatingaleh", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Banyumanik", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Polines"]],
+    ["Kedaton BSB|Kedaton", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Sentraland|Sentra Land", ["Dekat Akses Tol Gayamsari", "Dekat UNDIP Pleburan", "Dekat Mal Ciputra", "Dekat SMC RS Telogorejo", "Dekat PIP Semarang"]],
+    ["Serena Hill BSB|Serena Hill", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Tentara Pelajar", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Gajahmada|Gajah Mada", ["Dekat Akses Tol Gayamsari", "Dekat Unisbank", "Dekat Mal Ciputra", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Erlangga", ["Dekat Akses Tol Gayamsari", "Dekat UNDIP Pleburan", "Dekat Mal Ciputra", "Dekat SMC RS Telogorejo", "Dekat PIP Semarang"]],
+    ["Warhol", ["Dekat Simpang Lima"]],
+    ["Citarum", ["Dekat Akses Tol Kaligawe", "Dekat UPGRIS", "Dekat Pasar Johar", "Dekat RS Panti Wilasa Citarum", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Singa Kalicari", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Gedawang", ["Dekat Akses Tol Banyumanik", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik"]],
+    ["Sambiroto", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Primaya Hospital", "Dekat Gandhi Memorial School (GMIS)"]],
+    ["Pekunden", ["Dekat Unisbank", "Dekat Tentrem Mall", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas", "Dekat UNDIP Pleburan"]],
+    ["Krakatau", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Mal Ciputra", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Simongan", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RSUP Dr. Kariadi"]],
+    ["Pamularsih", ["Dekat Akses Tol Manyaran", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RSUP Dr. Kariadi"]],
+    ["Naraya BSB|Naraya", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Pedurungan", ["Dekat Akses Tol Gayamsari", "Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Halmahera", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat PIP Semarang"]],
+    ["Peterongan", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Seteran", ["Dekat Unisbank", "Dekat Tentrem Mall", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas", "Dekat UDINUS"]],
+    ["Karangwulan|Karang Wulan", []],
+    ["Kawi", ["Dekat Akses Tol Jatingaleh", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Bandungan", []],
+    ["Victoria Valley BSB|Victoria Valley", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Karonsih", ["Dekat Akses Tol Krapyak", "Dekat UIN Walisongo", "Dekat Bandara Ahmad Yani", "Dekat RSUD Adhyatma (Tugurejo)"]],
+    ["Arya Mukti|Aryamukti", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Puri Eksekutif|Puri Executive|Puri Eksekutive", ["Dekat Akses Tol Krapyak", "Dekat BINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Mijen", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Imam Bonjol", ["Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat DP Mall", "Dekat RS Hermina Pandanaran", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Gajah", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Mutiara Arteri", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Mal Ciputra", "Dekat RS Panti Wilasa Citarum", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Badak", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Sompok", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat Semarang Multinational School"]],
+    ["Borobudur", []],
+    ["Sinar Waluyo", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat Primaya Hospital"]],
+    ["Bukit Elang Residence|Bukit Elang", []],
+    ["Krobokan", ["Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Hermina Pandanaran", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Ketileng", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat RSUD KRMT Wongsonegoro"]],
+    ["Plamongansari|Plamongan Sari", ["Dekat Transmart Majapahit", "Dekat RSUD KRMT Wongsonegoro"]],
+    ["Wonodri", ["Dekat Akses Tol Gayamsari", "Dekat PIP Semarang", "Dekat Java Supermall", "Dekat RS Roemani Muhammadiyah", "Dekat Semarang Multinational School"]],
+    ["Pedalangan", ["Dekat Akses Tol Banyumanik", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Polines"]],
+    ["Beranda Bali BSB|Beranda Bali", ["Dekat Unika Soegijapranata", "Dekat Uptown Mall BSB"]],
+    ["Barito", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Pasar Johar", "Dekat RS Panti Wilasa Dr. Cipto", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Menoreh Sampangan|Menoreh", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RSUP Dr. Kariadi", "Dekat Untag"]],
+    ["Candi Prambanan", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani"]],
+    ["Seroja", ["Dekat Akses Tol Gayamsari", "Dekat UNDIP Pleburan", "Dekat Mal Ciputra", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Brumbungan", ["Dekat Akses Tol Gayamsari", "Dekat Unisbank", "Dekat Tentrem Mall", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Cakrawala", ["Dekat Akses Tol Krapyak", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Srondol Bumi Indah", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Nasional Diponegoro", "Dekat Bina Bangsa School"]],
+    ["Taman Bukit Asri", []],
+    ["Diponegoro", ["Dekat Akses Tol Ungaran", "Dekat RSUD dr. Gondo Suwarno Ungaran"], {"requires": "Ungaran"}],
+    ["Amaya", []],
+    ["Wotgandul", ["Dekat Unisbank", "Dekat Pasar Johar", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas", "Dekat UPGRIS"]],
+    ["Batursari", []],
+    ["Tengah Kota Semarang", ["Dekat Unisbank", "Dekat Paragon Mall", "Dekat SMC RS Telogorejo", "Dekat Pelabuhan Tanjung Emas", "Dekat UDINUS"]],
+    ["Pandean Lamper", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Pamularsih Raya", []],
+    ["Setiabudi|Setia Budi", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Bina Bangsa School"]],
+    ["Ungaran", ["Dekat Akses Tol Ungaran", "Dekat RSUD dr. Gondo Suwarno Ungaran"], {"notAfter": "jl|jalan"}],
+    ["Candi Penataran", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat Untag"]],
+    ["Patemon", ["Dekat Akses Tol Srondol", "Dekat UNNES Sekaran", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik"]],
+    ["Marina|Taman Marina", ["Dekat BINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat Pelabuhan Tanjung Emas", "Dekat PRPP Jawa Tengah"]],
+    ["Ketileng Indah", ["Dekat Unimus", "Dekat RSUD KRMT Wongsonegoro"]],
+    ["Srondol", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Bina Bangsa School"]],
+    ["Mranggen Demak|Mranggen", ["Dekat Transmart Majapahit"]],
+    ["Gayamsari", ["Dekat Akses Tol Kaligawe", "Dekat UPGRIS", "Dekat Pasar Johar", "Dekat RS Panti Wilasa Citarum", "Dekat Pelabuhan Tanjung Emas"]],
+    ["Dewi Sartika", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Untag"]],
+    ["Lafayette", []],
+    ["Durian", ["Dekat Akses Tol Srondol", "Dekat Poltekkes Kemenkes", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Polines"]],
+    ["Mangkang", ["Dekat Akses Tol Kaliwungu"]],
+    ["Anjasmoro", ["Dekat Akses Tol Krapyak", "Dekat UDINUS", "Dekat Bandara Ahmad Yani", "Dekat The Park Semarang", "Dekat RS Columbia Asia"]],
+    ["Graha Mukti", ["Dekat Akses Tol Gayamsari", "Dekat USM"]],
+    ["Dempel", ["Dekat Akses Tol Kaligawe", "Dekat USM", "Dekat RS Panti Wilasa Citarum", "Dekat Pelabuhan Tanjung Emas", "Dekat UPGRIS"]],
+    ["Klipang Pesona Asri", ["Dekat Unimus", "Dekat Transmart Majapahit", "Dekat RSUD KRMT Wongsonegoro"]],
+    ["Singa", ["Dekat Akses Tol Gayamsari", "Dekat UPGRIS", "Dekat Java Supermall", "Dekat Siloam Hospitals", "Dekat USM"]],
+    ["Tengger", ["Dekat Akses Tol Jatingaleh", "Dekat Unika Soegijapranata", "Dekat Java Supermall", "Dekat RS St. Elisabeth", "Dekat Semarang Multinational School"]],
+    ["Stonen", ["Dekat Akses Tol Manyaran", "Dekat Unwahas", "Dekat Bandara Ahmad Yani", "Dekat RSUP Dr. Kariadi", "Dekat Untag"]],
+    ["Villa Aster", ["Dekat Akses Tol Srondol", "Dekat UNNES Sekaran", "Dekat Transmart Setiabudi", "Dekat RS Hermina Banyumanik", "Dekat Bina Bangsa School"]]
+  ];
+  // USP Rumah123 yang diwakili tiap highlight preset; highlight lain (mis. "Tengah Kota") tanpa USP.
+  const HIGHLIGHT_USP_SOURCE = {
+    "Dekat Akses Tol": ["Dekat Akses Tol Banyumanik", "Dekat Akses Tol Gayamsari", "Dekat Akses Tol Jatingaleh", "Dekat Akses Tol Kaligawe", "Dekat Akses Tol Kaliwungu", "Dekat Akses Tol Krapyak", "Dekat Akses Tol Manyaran", "Dekat Akses Tol Srondol", "Dekat Akses Tol Tembalang", "Dekat Akses Tol Ungaran"],
+    "Dekat Akses Bandara": ["Dekat Bandara Ahmad Yani"],
+    "Dekat Akses Pelabuhan": ["Dekat Pelabuhan Tanjung Emas"],
+    "Dekat Pusat Perbelanjaan": ["Dekat DP Mall", "Dekat Java Supermall", "Dekat Mal Ciputra", "Dekat Paragon Mall", "Dekat Pasar Johar", "Dekat Tentrem Mall", "Dekat The Park Semarang", "Dekat Transmart Majapahit", "Dekat Transmart Setiabudi", "Dekat Uptown Mall BSB"],
+    "Dekat Sekolah Internasional": ["Dekat Bina Bangsa School", "Dekat Gandhi Memorial School (GMIS)", "Dekat Semarang Multinational School"],
+    "Dekat Universitas": ["Dekat BINUS", "Dekat PIP Semarang", "Dekat Polines", "Dekat Poltekkes Kemenkes", "Dekat UDINUS", "Dekat UIN Walisongo", "Dekat UNDIP", "Dekat UNDIP Pleburan", "Dekat UNDIP Tembalang", "Dekat UNNES Sekaran", "Dekat UPGRIS", "Dekat USM", "Dekat Unika Soegijapranata", "Dekat Unimus", "Dekat Unisbank", "Dekat Untag", "Dekat Unwahas", "Dekat UNNES"],
+    "Dekat Fasilitas Kesehatan": ["Dekat Primaya Hospital", "Dekat RS Columbia Asia", "Dekat RS Hermina Banyumanik", "Dekat RS Hermina Pandanaran", "Dekat RS Nasional Diponegoro", "Dekat RS Panti Wilasa Citarum", "Dekat RS Panti Wilasa Dr. Cipto", "Dekat RS Roemani Muhammadiyah", "Dekat RS St. Elisabeth", "Dekat RSUD Adhyatma (Tugurejo)", "Dekat RSUD KRMT Wongsonegoro", "Dekat RSUD dr. Gondo Suwarno Ungaran", "Dekat RSUP Dr. Kariadi", "Dekat SMC RS Telogorejo", "Dekat Siloam Hospitals"],
+    "Dekat Landmark": ["Dekat Masjid Agung Jawa Tengah", "Dekat PRPP Jawa Tengah", "Dekat Simpang Lima"],
+    "Dekat Tempat Wisata": ["Dekat Pagoda Watugong", "Dekat Kota Lama"]
+  };
+  // Aturan: requires = kata yang harus disebut, avoid = kata yang membatalkan preset,
+  // notAfter = kata sebelum nama area yang membatalkan kecocokan ("Jl Ungaran" ada di kota Semarang).
+  const AREA_PRESETS = AREA_PRESET_SOURCE.map(([names, highlights, rules]) => {
+    const phrases = names.split('|');
+    const list = (value) => String(value || '').split('|').map(presetMatchText).filter(Boolean);
+    const options = rules || {};
+    return { area: phrases[0], phrases: phrases.map(presetMatchText), highlights, requires: list(options.requires), avoid: list(options.avoid), notAfter: list(options.notAfter) };
+  });
+  const HIGHLIGHT_USP = new Map(Object.entries(HIGHLIGHT_USP_SOURCE)
+    .flatMap(([usp, labels]) => labels.map((label) => [normalizeText(label), usp])));
+  // Kota sekitar yang wajar disebut bersama area Semarang (Mranggen Demak, Kaliwungu Kendal).
+  const PRESET_NEARBY_CITIES = ['semarang', 'demak', 'kendal'];
+  let presetKnownPhrases = null;
+
+  // Teks untuk mencocokkan preset: huruf kecil, tanda baca jadi spasi ("Jl. M.T. Haryono" → "jl m t haryono").
+  function presetMatchText(value) {
+    return normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  }
+
+  // Nama area Semarang (preset dan direktori) dibuang dulu sebelum mencari nama kota lain,
+  // supaya "Gunung Pati" tidak terbaca sebagai Kabupaten Pati.
+  function withoutKnownAreas(text) {
+    if (!presetKnownPhrases) {
+      const directory = LOCATION_AREA_RECORDS.filter((record) => record.cityNormalized === 'semarang').map((record) => presetMatchText(record.area));
+      presetKnownPhrases = Array.from(new Set(AREA_PRESETS.flatMap((preset) => preset.phrases).concat(directory)))
+        .filter(Boolean).sort((a, b) => b.length - a.length);
+    }
+    return presetKnownPhrases.reduce((source, phrase) => removePhrase(source, phrase), text);
+  }
+
+  // Preset area dari teks lokasi. Sumber dicek berurutan; di tiap sumber, area yang disebut paling
+  // awal yang dipakai (posisi sama: nama terpanjang, jadi "Puri Anjasmoro" bukan "Anjasmoro").
+  // Area yang dikenal tapi belum punya highlight tidak mengambil preset area lain.
+  function findAreaPreset(sources) {
+    for (const value of sources) {
+      const text = presetMatchText(value);
+      if (!text) continue;
+      const mentions = (words) => words.some((word) => phrasePosition(text, word) >= 0);
+      const passes = (preset) => (!preset.requires.length || mentions(preset.requires)) && !mentions(preset.avoid);
+      let best = null;
+      AREA_PRESETS.forEach((preset) => preset.phrases.forEach((phrase) => {
+        const index = phrasePosition(text, phrase);
+        if (index < 0) return;
+        if (preset.notAfter.includes(text.slice(0, index).trim().split(' ').pop())) return;
+        // Nama sama di dua preset (Gatot Subroto Ungaran/Semarang): pakai yang aturannya terpenuhi.
+        const better = !best || index < best.index || (index === best.index && (phrase.length > best.phrase.length
+          || (phrase.length === best.phrase.length && passes(preset) && !passes(best.preset))));
+        if (better) best = { preset, phrase, index };
+      }));
+      if (!best) continue;
+      const cities = mentionedCities(withoutKnownAreas(text));
+      if (cities.some((city) => !PRESET_NEARBY_CITIES.includes(city)) && !cities.includes('semarang')) return null;
+      const preset = best.preset;
+      if (!preset.highlights.length || !passes(preset)) continue;
+      return { area: preset.area, highlights: preset.highlights.slice(), usps: uspsForHighlights(preset.highlights) };
+    }
+    return null;
+  }
+
+  // USP Rumah123 yang diwakili sebuah highlight. Highlight buatan sendiri seperti
+  // "Dekat Akses Tol Banyumanik" mewakili USP yang menjadi awalannya.
+  function highlightUSP(label) {
+    const key = normalizeText(label);
+    if (HIGHLIGHT_USP.has(key)) return HIGHLIGHT_USP.get(key);
+    return CONFIG.mainUSP.concat(CONFIG.moreUSP).find((usp) => key.startsWith(normalizeText(usp) + ' ')) || '';
+  }
+
+  function uspsForHighlights(highlights) {
+    const wanted = new Set(highlights.map(highlightUSP).filter(Boolean));
+    return CONFIG.mainUSP.concat(CONFIG.moreUSP).filter((usp) => wanted.has(usp));
+  }
 
   const freshState = () => ({
     rawListing: '',
@@ -549,7 +813,7 @@
     selectedUSP: CONFIG.defaults.selectedUSP.slice(),
     selectedUSPTouched: false,
     descriptionHighlights: [],
-    customHighlights: [],
+    areaPreset: null,
     preset: 'Rumah Second Semarang',
     debug: false,
     settings: { addUSPToDescription: true, originalDescription: '' },
@@ -558,7 +822,10 @@
     warnings: []
   });
 
+  const PREFS_KEY = CONFIG.storageKey + '_prefs';
   let state = loadState();
+  let prefs = loadPrefs();
+  migrateCustomHighlights();
   let panelRoot = null;
   let panel = null;
   let scanScheduled = false;
@@ -576,8 +843,7 @@
         const propertyType = restored.manualOverrides && restored.manualOverrides.propertyType
           || restored.parsedListing && restored.parsedListing.propertyType
           || (restored.preset === 'none' ? '' : CONFIG.preset.propertyType);
-        const typeDefaults = defaultUSPsForType(propertyType);
-        restored.selectedUSP = Array.from(new Set(typeDefaults.concat(restored.parsedListing && restored.parsedListing.selectedUSP || [])));
+        restored.selectedUSP = autoUSPs(propertyType, restored.parsedListing, restored.areaPreset);
       }
       const legacyCondition = normalizeText(restored.manualOverrides && restored.manualOverrides.condition);
       const legacyStatus = { baru: 'Baru', second: 'Second', 'aset bank': 'Aset Bank' }[legacyCondition];
@@ -592,6 +858,78 @@
   function saveState() {
     try { localStorage.setItem(CONFIG.storageKey, JSON.stringify(state)); }
     catch (error) { console.warn('[R123] Tidak dapat menyimpan state:', error); }
+  }
+
+  // Preferensi (kota default, daftar highlight) disimpan terpisah dari draft listing,
+  // jadi tetap ada setelah Parse Listing maupun Clear State.
+  function loadPrefs() {
+    const base = { defaultCity: CONFIG.preset.city, highlightOptions: CONFIG.highlights.slice() };
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+      if (!saved || typeof saved !== 'object') return base;
+      return {
+        defaultCity: typeof saved.defaultCity === 'string' ? saved.defaultCity : base.defaultCity,
+        highlightOptions: Array.isArray(saved.highlightOptions) ? saved.highlightOptions.map(String).filter(Boolean) : base.highlightOptions
+      };
+    } catch (_) { return base; }
+  }
+
+  function savePrefs() {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+    catch (error) { console.warn('[R123] Tidak dapat menyimpan preferensi:', error); }
+  }
+
+  function addHighlightOption(value) {
+    const label = String(value || '').replace(/\s+/g, ' ').trim();
+    if (!label) return '';
+    const existing = prefs.highlightOptions.find((item) => normalizeText(item) === normalizeText(label));
+    if (existing) return existing;
+    prefs.highlightOptions.push(label);
+    return label;
+  }
+
+  // Versi lama menyimpan highlight custom per draft; pindahkan ke daftar highlight tersimpan.
+  function migrateCustomHighlights() {
+    const legacy = Array.isArray(state.customHighlights) ? state.customHighlights : [];
+    delete state.customHighlights;
+    if (!legacy.length) return;
+    legacy.forEach((item) => {
+      const label = addHighlightOption(item);
+      if (label && !state.descriptionHighlights.includes(label)) state.descriptionHighlights.push(label);
+    });
+    savePrefs();
+    saveState();
+  }
+
+  function currentPropertyType() {
+    return state.manualOverrides.propertyType || state.parsedListing.propertyType || (state.preset === 'none' ? '' : CONFIG.preset.propertyType);
+  }
+
+  // Lokasi yang diketik di Quick Fill didahulukan, lalu lokasi hasil parse.
+  function areaPresetSources() {
+    const manual = state.manualOverrides || {};
+    const parsed = state.parsedListing || {};
+    return [manual.locationQuery, manual.complexName, manual.apartmentName, parsed.locationRaw, parsed.complexName, parsed.apartmentName];
+  }
+
+  // Terapkan preset area yang cocok dengan lokasi. Bila areanya berganti, highlight preset lama
+  // diganti yang baru (highlight pilihan sendiri tetap), dan USP ikut diperbarui selama daftar USP
+  // belum diubah manual. Mengembalikan true bila preset berganti.
+  function applyAreaPreset() {
+    const next = findAreaPreset(areaPresetSources());
+    const previous = state.areaPreset || null;
+    if ((next ? next.area : '') === (previous ? previous.area : '')) return false;
+    const old = new Set(previous ? previous.highlights : []);
+    const kept = (state.descriptionHighlights || []).filter((label) => !old.has(label));
+    state.descriptionHighlights = Array.from(new Set(kept.concat(next ? next.highlights : [])));
+    state.areaPreset = next;
+    if (!state.selectedUSPTouched) state.selectedUSP = autoUSPs(currentPropertyType(), state.parsedListing, next);
+    return true;
+  }
+
+  function logAreaPreset() {
+    const preset = state.areaPreset;
+    log(preset ? 'Preset area ' + preset.area + ': ' + preset.highlights.join(', ') : 'Tidak ada preset area untuk lokasi ini.');
   }
 
   function log(message, kind) {
@@ -663,7 +1001,7 @@
   function parseCertificate(text) {
     const value = normalizeText(text);
     if (/\b(hm|shm|hak milik|sertifikat hak milik)\b/.test(value)) return 'SHM';
-    if (/\b(hgb|hak guna bangunan)\b/.test(value)) return 'HGB';
+    if (/\b(s?hgb|hak guna bangunan)\b/.test(value)) return 'HGB';
     if (/\b(hak pakai|hp)\b/.test(value)) return 'Hak Pakai';
     if (/\b(hak guna usaha|hgu)\b/.test(value)) return 'HGU';
     if (/\b(girik|letter c|letterc)\b/.test(value)) return 'Girik';
@@ -701,21 +1039,83 @@
       .sort((a, b) => a.index - b.index || b.areaNormalized.length - a.areaNormalized.length);
   }
 
-  function locationContextScore(record, value) {
+  // Membuang semua kemunculan sebuah frasa (utuh per kata) dari teks yang sudah dinormalisasi.
+  function removePhrase(source, phrase) {
+    if (!phrase) return source;
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return source.replace(new RegExp('(^|[^\\p{L}\\p{N}])' + escaped + '(?=$|[^\\p{L}\\p{N}])', 'gu'), '$1 ');
+  }
+
+  // Kota dari direktori yang disebut di teks, urut sesuai posisi kemunculannya.
+  function mentionedCities(value) {
     const source = normalizeText(value);
-    let score = 0;
-    if (phrasePosition(source, record.cityNormalized) >= 0) score += 1;
-    if (phrasePosition(source, record.provinceNormalized) >= 0) score += 2;
-    return score;
+    if (!source) return [];
+    return LOCATION_CITY_NAMES
+      .map((city) => ({ city, index: phrasePosition(source, city) }))
+      .filter((item) => item.index >= 0)
+      .sort((a, b) => a.index - b.index || b.city.length - a.city.length)
+      .map((item) => item.city);
+  }
+
+  // Kota/provinsi dihitung disebut hanya bila muncul di luar nama area itu sendiri,
+  // supaya area "Depok" tidak dianggap menyebut Kota Depok.
+  function locationContext(record, value) {
+    const source = removePhrase(normalizeText(value), record.areaNormalized);
+    return {
+      city: phrasePosition(source, record.cityNormalized) >= 0,
+      province: phrasePosition(source, record.provinceNormalized) >= 0
+    };
+  }
+
+  function locationContextScore(record, value) {
+    const context = locationContext(record, value);
+    return (context.city ? 1 : 0) + (context.province ? 2 : 0);
   }
 
   function findLocationArea(value, context) {
     const matches = locationAreaMatches(value);
     if (!matches.length) return null;
-    matches.sort((a, b) => locationContextScore(b, context || value) - locationContextScore(a, context || value)
+    const source = context || value;
+    const defaultCity = normalizeText(prefs ? prefs.defaultCity : CONFIG.preset.city);
+    // Area di luar Kota default hanya dipakai bila kotanya disebut, atau provinsinya disebut tanpa
+    // kota lain. Kata umum seperti "Raya", "Graha", atau "Mutiara" yang kebetulan nama area di kota
+    // lain tidak dipilih; lebih aman pencarian gagal (terlihat) daripada salah kota diam-diam.
+    const allowed = matches.filter((record) => {
+      if (defaultCity && record.cityNormalized === defaultCity) return true;
+      const mention = locationContext(record, source);
+      if (mention.city) return true;
+      return mention.province && !mentionedCities(removePhrase(normalizeText(source), record.areaNormalized)).length;
+    });
+    if (!allowed.length) return null;
+    // Nama area yang sama bisa ada di beberapa kota (mis. Kaliwungu); bila konteks tidak
+    // menyebut kota, utamakan Kota default.
+    const inDefaultCity = (record) => (defaultCity && record.cityNormalized === defaultCity ? 1 : 0);
+    allowed.sort((a, b) => locationContextScore(b, source) - locationContextScore(a, source)
       || a.index - b.index
-      || b.areaNormalized.length - a.areaNormalized.length);
-    return matches[0];
+      || b.areaNormalized.length - a.areaNormalized.length
+      || inDefaultCity(b) - inDefaultCity(a));
+    return allowed[0];
+  }
+
+  // Nama kota sesuai penulisan direktori untuk nama kota yang sudah dinormalisasi.
+  function cityDisplayName(normalizedCity) {
+    const record = LOCATION_AREA_RECORDS.find((item) => item.cityNormalized === normalizedCity);
+    return record ? record.city : '';
+  }
+
+  // Teks yang diketik ke pencarian lokasi Rumah123: area + kota (mis. "Genuk Semarang"),
+  // supaya hasil yang dipilih memang berada di kota tersebut. Kota diambil dari area yang
+  // dikenali, lalu kota yang disebut di listing, lalu Kota default.
+  function locationSearchText(area, data) {
+    const name = String(area || '').trim();
+    if (!name) return '';
+    const raw = String(data && data.locationRaw || '');
+    const context = [name, raw].join(' ');
+    const record = findLocationArea(name, context);
+    const mentioned = mentionedCities(context);
+    const city = record ? record.city : mentioned.length ? cityDisplayName(mentioned[0]) : String(prefs.defaultCity || '').trim();
+    if (!city || phrasePosition(name, city) >= 0) return name;
+    return name + ' ' + city;
   }
 
   function rawPhraseRange(source, phrase) {
@@ -726,6 +1126,23 @@
     if (!match) return null;
     const start = match.index + match[1].length;
     return { start, end: start + match[2].length };
+  }
+
+  // Semua kemunculan frasa (utuh per kata) di teks asli, misalnya "Semarang" di
+  // "Manyaran Semarang Barat Semarang" muncul dua kali.
+  function allPhraseRanges(source, phrase) {
+    const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = String(phrase || '').trim().split(/\s+/).map(escapeRegExp).join('\\s+');
+    if (!pattern) return [];
+    const regex = new RegExp('(^|[^\\p{L}\\p{N}])(' + pattern + ')(?=$|[^\\p{L}\\p{N}])', 'giu');
+    const ranges = [];
+    let match;
+    while ((match = regex.exec(source))) {
+      const start = match.index + match[1].length;
+      ranges.push({ start, end: start + match[2].length });
+      regex.lastIndex = start + match[2].length;
+    }
+    return ranges;
   }
 
   function deriveStreetName(location) {
@@ -766,22 +1183,56 @@
     return '';
   }
 
+  function parseRentPeriod(text) {
+    const match = String(text || '').match(/(?:\/|\bper\s*|\bse)\s*(tahun|thn|th|bulan|bln|minggu|mgg|hari)\b/i);
+    if (!match) return '';
+    const unit = normalizeText(match[1]);
+    if (/^(tahun|thn|th)$/.test(unit)) return 'Tahun';
+    if (/^(bulan|bln)$/.test(unit)) return 'Bulan';
+    if (/^(minggu|mgg)$/.test(unit)) return 'Minggu';
+    return 'Hari';
+  }
+
+  // Harga rupiah penuh tanpa satuan, misalnya "Rp 850.000.000", diubah ke satuan Rumah123.
+  function parseFullRupiah(source) {
+    const match = String(source || '').match(/(?:\brp\.?\s*|\b(?:harga|price)\b\s*[:=]?\s*(rp\.?\s*)?)(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,3}(?:,\d{3})+|\d{4,})(?![\d.,]*\s*(?:triliun|trilyun|milyard?|miliy?ar|m|juta|jt|ribu|rb)\b)/i);
+    if (!match) return null;
+    const hasRp = /^\s*rp/i.test(match[0]) || Boolean(match[1]);
+    const amount = Number(match[2].replace(/,\d{1,2}$/, '').replace(/[.,]/g, ''));
+    if (!Number.isFinite(amount) || amount < (hasRp ? 1000 : 1000000)) return null;
+    const units = [[1e12, 'Triliun'], [1e9, 'Miliar'], [1e6, 'Juta'], [1e3, 'Ribu']];
+    const [size, priceUnit] = units.find(([unitSize]) => amount >= unitSize);
+    return { price: Number((amount / size).toFixed(6)), priceUnit };
+  }
+
+  // Satuan harga. "m" berarti Miliar, kecuali "m²", "m2", "meter", atau "m persegi" (luas).
+  const PRICE_UNIT_SOURCE = String.raw`(?:triliun|trilyun|milyard?|miliy?ar|m(?![²2])(?!\s*(?:²|eter|persegi))|juta|jt|ribu|rb)`;
+
   function parsePrice(text) {
     const fullSource = String(text || '');
     const sourceLines = fullSource.split(/\r?\n/);
     const labeledLine = sourceLines.find((line) => /\b(harga|price)\b/i.test(line) && !/^\s*(?:tipe\s*harga|price\s*type)\b/i.test(line));
-    const source = labeledLine || sourceLines.filter((line) => !/\b(?:tipe\s*harga|price\s*type|luas\s*tanah|luas\s*bangunan|panjang|lebar|listrik|kamar\s*tidur|kamar\s*mandi)\b/i.test(line)).join('\n');
+    // Tanpa label "Harga", baris di badan listing yang isinya harga ("💰 1,25M nego", "Rp 850.000.000")
+    // diutamakan dari harga di judul, karena harga di judul sering versi bulat.
+    const unitPrice = new RegExp('^\\s*(?:rp\\.?\\s*)?\\d[\\d.,]*\\s*' + PRICE_UNIT_SOURCE + '\\b', 'i');
+    const bodyPriceLine = sourceLines.slice(1).find((line) => unitPrice.test(line) || /^\s*rp\.?\s*\d/i.test(line));
+    const source = labeledLine || bodyPriceLine || sourceLines.filter((line) => !/\b(?:tipe\s*harga|price\s*type|luas\s*tanah|luas\s*bangunan|panjang|lebar|listrik|kamar\s*tidur|kamar\s*mandi)\b/i.test(line)).join('\n');
     const priceType = parsePriceType(fullSource);
-    const match = source.match(/(?:harga|price)?\s*[:=]?\s*(\d[\d.,]*)\s*(triliun|trilyun|miliar|m|juta|jt|ribu|rb)\b/i);
-    if (!match) return priceType ? { priceType } : {};
+    const rentPeriod = parseRentPeriod(source);
+    const negotiable = /\b(nego|nego tipis|negotiable|bisa nego)\b/i.test(source);
+    const match = source.match(new RegExp('(?:harga|price)?\\s*[:=]?\\s*(\\d[\\d.,]*)\\s*(' + PRICE_UNIT_SOURCE + ')\\b', 'i'));
+    if (!match) {
+      const full = parseFullRupiah(source);
+      if (full) return { price: full.price, priceUnit: full.priceUnit, negotiable, priceType, rentPeriod };
+      return Object.assign({}, priceType ? { priceType } : {}, rentPeriod ? { rentPeriod } : {});
+    }
     const unitText = normalizeText(match[2]);
     let priceUnit = 'Ribu';
-    if (/^(m|miliar)$/.test(unitText)) priceUnit = 'Miliar';
+    if (/^(m|miliy?ar|milyard?)$/.test(unitText)) priceUnit = 'Miliar';
     else if (/^(juta|jt)$/.test(unitText)) priceUnit = 'Juta';
     else if (/^(triliun|trilyun)$/.test(unitText)) priceUnit = 'Triliun';
     const price = parseLocalizedNumber(match[1], true);
-    const negotiable = /\b(nego|nego tipis|negotiable|bisa nego)\b/i.test(source);
-    return { price, priceUnit, negotiable, priceType };
+    return { price, priceUnit, negotiable, priceType, rentPeriod };
   }
 
   function formatPriceAmount(value) {
@@ -798,13 +1249,23 @@
 
   function detectPropertyType(text) {
     const source = normalizeText(text);
+    // Semua pola memakai batas kata, supaya "Paramount Village" tidak terbaca Villa.
     const aliases = [
-      ['Ruang Usaha', /ruang usaha/], ['Apartemen', /apartemen|apartment/], ['Perkantoran', /perkantoran|kantor/],
-      ['Gudang', /gudang/], ['Perkantoran', /office/], ['Pabrik', /pabrik/], ['Villa', /villa/], ['Hotel', /hotel/],
-      ['Kost', /\b(kost|kos)\b/], ['Ruko', /\bruko\b/], ['Tanah', /\b(tanah|kavling|lahan)\b/], ['Rumah', /\brumah\b/]
+      ['Kost', /\brumah\s+kost?\b/], ['Perkantoran', /\brumah\s+kantor\b/],
+      ['Ruang Usaha', /\bruang\s+usaha\b/], ['Apartemen', /\b(?:apartemen|apartment)\b/], ['Perkantoran', /\b(?:perkantoran|kantor|office)\b/],
+      ['Gudang', /\bgudang\b/], ['Pabrik', /\bpabrik\b/], ['Villa', /\bvilla\b/], ['Hotel', /\bhotel\b/],
+      ['Kost', /\bkost?\b/], ['Ruko', /\bruko\b/], ['Tanah', /\b(?:tanah|kavling|lahan)\b/], ['Rumah', /\brumah\b/]
     ];
-    const found = aliases.find((item) => item[1].test(source));
-    return found ? found[0] : '';
+    // Tipe yang disebut paling awal di judul yang dipakai: "Rumah Villa Aster" → Rumah,
+    // "Ruko ex kantor" → Ruko. "Rumah Kost" dan "Rumah Kantor" tetap dibaca sebagai satu tipe.
+    let best = null;
+    aliases.forEach(([type, pattern]) => {
+      const match = pattern.exec(source);
+      if (match && (!best || match.index < best.index || (match.index === best.index && match[0].length > best.length))) {
+        best = { type, index: match.index, length: match[0].length };
+      }
+    });
+    return best ? best.type : '';
   }
 
   function parseUSP(text) {
@@ -843,18 +1304,179 @@
     return found;
   }
 
+  // Label spesifikasi yang boleh dipisah bila beberapa field ditulis dalam satu baris.
+  const SPEC_LABEL_SOURCE = String.raw`(?:lt|lb|kt|km|luas\s*tanah|luas\s*bangunan|kamar\s*(?:tidur|mandi)(?:\s*pembantu)?|daya(?:\s*listrik)?|listrik|jumlah\s*lantai|garasi|carport|harga|lebar\s*jalan)`;
+  const WORD_LABEL_SOURCE = String.raw`(?:sertifikat|hadap|menghadap)`;
+  const SPEC_LINE_START = new RegExp('^(?:' + SPEC_LABEL_SOURCE + '|' + WORD_LABEL_SOURCE + ')\\b', 'i');
+  const ROOM_FACILITY_PATTERNS = {
+    'Tempat Jemuran': /jemuran/i,
+    'Jalur Telepon': /telepon|telpon/i,
+    'Kolam Renang': /kolam\s*renang|swimming\s*pool|private\s*pool/i,
+    CCTV: /\bcctv\b/i,
+    Taman: /\btaman\b(?!\s*(?:bermain|kota))|\bgarden\b/i,
+    AC: /\bac\b/i,
+    'Kolam Ikan': /kolam\s*ikan/i,
+    Backyard: /backyard|halaman\s*belakang/i,
+    Teras: /teras/i,
+    'Tempat Cuci': /tempat\s*cuci|area\s*cuci|ruang\s*cuci/i
+  };
+  const RESIDENTIAL_FACILITY_PATTERNS = {
+    'Keamanan 24 jam': /keamanan|security|satpam/i,
+    Masjid: /masjid|mushol+a|musala/i,
+    'Akses Parkir': /parkir|parking/i,
+    Taman: /\btaman\b(?!\s*bermain)/i,
+    'Kolam Renang': /kolam\s*renang|swimming\s*pool/i,
+    CCTV: /\bcctv\b/i,
+    'One Gate System': /one\s*gate/i,
+    'Taman Bermain': /taman\s*bermain|playground/i,
+    'Tempat Laundry': /laundry/i,
+    'Jogging Track': /jogging/i
+  };
+  // Fasilitas yang hanya ada di Fasilitas Perumahan, walau ditulis di baris "Fasilitas:" umum.
+  const RESIDENTIAL_ONLY_FACILITIES = ['Keamanan 24 jam', 'Masjid', 'Akses Parkir', 'One Gate System', 'Taman Bermain', 'Tempat Laundry', 'Jogging Track'];
+
+  // Membuang format WhatsApp (*tebal*, _miring_), bullet, emoji, dan nomor urut di awal baris.
+  function cleanListingLine(line) {
+    const raw = String(line || '').replace(/[*_]+/g, '');
+    const withoutBullet = raw.replace(/^\s*(?:\d️?⃣|[^\p{L}\p{N}])+/u, '');
+    const withoutNumber = withoutBullet.replace(/^\d{1,2}[.)]\s+(?=\p{L})/u, '');
+    const text = withoutNumber.replace(/\b(lt|lb|kt|km)(?=\d)/gi, '$1 ').trim();
+    return { text, bullet: withoutNumber.trim() !== raw.trim(), pin: /^\s*📍/u.test(raw) };
+  }
+
+  // Pasangan "LT/LB 200/150", "KT/KM 3+1/2" atau "LT/LB 78/-" ("-" = tidak ada nilainya).
+  const SPEC_PAIR_PATTERN = /\b((?:lt|lb|kt|km)(?:\s*\/\s*(?:lt|lb|kt|km))+)\s*[:=]?\s*((?:\d[\d.,+]*|[-–—])(?:\s*(?:m2|m²|m)?\s*\/\s*(?:\d[\d.,+]*|[-–—]))*)/gi;
+
+  function splitSpecLabels(text) {
+    if (!SPEC_LINE_START.test(text)) return [text];
+    return text
+      .replace(new RegExp('[\\s,;|/]+(?=' + SPEC_LABEL_SOURCE + '\\b\\s*[:=]?\\s*\\d)', 'gi'), '\n')
+      .replace(new RegExp('[\\s,;|/]+(?=' + WORD_LABEL_SOURCE + '\\b\\s*[:=]?\\s*\\p{L})', 'giu'), '\n')
+      .split('\n').map((item) => item.trim()).filter(Boolean);
+  }
+
+  // "LT/LB 200/150" dan "LT 200 LB 150 KT 3 KM 2" dipecah menjadi satu field per baris.
+  function expandSpecLine(text) {
+    const output = [];
+    let position = 0;
+    let paired = false;
+    let ambiguous = false;
+    SPEC_PAIR_PATTERN.lastIndex = 0;
+    let match;
+    while ((match = SPEC_PAIR_PATTERN.exec(text))) {
+      const labels = match[1].split('/').map((item) => item.trim());
+      const values = match[2].split('/').map((item) => item.trim().replace(/\s*(?:m2|m²|m)$/i, ''));
+      if (labels.length !== values.length) {
+        // "LT/LB 78" tidak jelas angka itu LT atau LB, jadi tidak diisi.
+        ambiguous = true;
+        continue;
+      }
+      const before = text.slice(position, match.index).trim();
+      if (before) output.push(...splitSpecLabels(before));
+      labels.forEach((label, index) => { if (/^\d/.test(values[index])) output.push(label + ' ' + values[index]); });
+      position = match.index + match[0].length;
+      paired = true;
+    }
+    if (!paired) return ambiguous ? [text] : splitSpecLabels(text);
+    const rest = text.slice(position).trim();
+    if (rest) output.push(...splitSpecLabels(rest));
+    return output;
+  }
+
+  // Kata di judul yang bukan bagian lokasi: kata kerja iklan, tipe properti (sekali saja, supaya
+  // "Rumah Villa Gedawang" tetap menyisakan "Villa Gedawang"), dan kata sifat umum.
+  const titleNoise = (words) => new RegExp('^(?:' + words.join('|') + ')(?=$|[^\\p{L}\\p{N}])[\\s,.:;!&+/-]*', 'iu');
+  const TITLE_VERB_NOISE = titleNoise(['dijual', 'disewakan', 'disewa', 'dikontrakkan', 'dikontrakan', 'jual', 'sewa', 'for\\s+sale', 'for\\s+rent',
+    'open\\s+listing', 'hot\\s+listing', 'listing']);
+  const TITLE_TYPE_NOISE = titleNoise(['rumah\\s+kost?', 'rumah\\s+kantor', 'rumah\\s+tinggal', 'ruang\\s+usaha', 'tanah\\s+kave?ling', 'kave?ling\\s+tanah',
+    'rumah', 'tanah', 'kave?ling', 'lahan', 'ruko', 'rukan', 'gudang', 'pabrik', 'apartemen', 'apartment', 'kost?', 'villa', 'hotel', 'kantor',
+    'perkantoran', 'office', 'bangunan']);
+  const TITLE_WORD_NOISE = titleNoise(['unit', 'kamar', '\\d+(?:[.,]\\d+)?\\s*(?:lantai|lt|tingkat)', '\\d+\\s*(?:kt|br|bedroom)', 'studio',
+    'murah', 'termurah', 'super\\s+murah', 'mewah', 'baru', 'second', 'bekas', 'seken', 'siap\\s+huni', 'siap\\s+pakai', 'minimalis', 'modern', 'strategis',
+    'cantik', 'bagus', 'luas', 'besar', 'hook', 'pojok', 'butuh\\s+cepat', 'cepat', 'bu', 'turun\\s+harga', 'harga\\s+(?:miring|nego|murah)', 'nego',
+    'full\\s+furnished', 'semi\\s+furnished', 'furnished', 'unfurnished', 'terawat', 'asri', 'nyaman', 'elite?', 'exclusive', 'eksklusif', 'premium',
+    'investasi', 'hitung\\s+tanah', 'jarang\\s+ada', 'langka', 'lokasi', 'area', 'kawasan', 'dalam', 'tengah\\s+kota', 'pusat\\s+kota',
+    'pinggir\\s+jalan(?:\\s+raya)?', 'tepi\\s+jalan(?:\\s+raya)?', 'jalan\\s+utama', 'main\\s*road', 'shm', 'shgb', 'hgb', 'imb', 'pbg', 'ada', 'dan',
+    'plus', 'free', 'bonus', 'di']);
+  const TITLE_TRAILING_NOISE = /[\s,.:;!&+/-]*(?:^|[\s,.:;!&+/-])(?:nego|bu|cepat|murah|termurah|siap\s+huni|full\s+furnished|semi\s+furnished|furnished|shm|shgb|hgb|imb|pbg)$/iu;
+
+  // Teks diawali nama area yang dikenali (mis. "Tanah Mas"), jadi kata pertamanya bukan tipe.
+  function startsWithKnownArea(text) {
+    const lead = locationAreaMatches(text).find((match) => match.index === 0);
+    return Boolean(lead && findLocationArea(lead.area, text));
+  }
+
+  // Lokasi dari judul tanpa kata "di", misalnya "DIJUAL RUMAH BERINGIN NGALIYAN SEMARANG".
+  function locationFromTitle(title) {
+    let rest = String(title || '')
+      .replace(/(?:\brp\.?\s*)?\b\d[\d.,]*\s*(?:triliun|trilyun|milyard?|miliy?ar|m|juta|jt|ribu|rb)\b(?:\s*\/\s*\p{L}+)?/giu, ' ')
+      .replace(/\brp\.?\s*\d[\d.,]*/gi, ' ')
+      .replace(/\b(?:lt|lb|kt|km)\s*[:=]?\s*\d[\d.,/+]*(?:\s*(?:m2|m²|m))?/gi, ' ')
+      .replace(/\b\d[\d.,]*\s*(?:m2|m²|meter)(?=$|[^\p{L}])/giu, ' ')
+      .replace(/\s+/g, ' ').trim();
+    let typeRemoved = false;
+    let previous;
+    do {
+      previous = rest;
+      for (const pattern of [TITLE_VERB_NOISE, TITLE_TYPE_NOISE, TITLE_WORD_NOISE]) {
+        if (startsWithKnownArea(rest)) break;
+        if (pattern === TITLE_TYPE_NOISE && typeRemoved) continue;
+        const next = rest.replace(pattern, '').trim();
+        if (pattern === TITLE_TYPE_NOISE && next !== rest) typeRemoved = true;
+        rest = next;
+      }
+      rest = rest.replace(TITLE_TRAILING_NOISE, '').trim();
+    } while (rest !== previous);
+    if (/^dekat\b/i.test(rest)) {
+      // "Dekat UNDIP Tembalang": lokasi dimulai dari area pertama yang dikenali setelah "dekat".
+      const area = findLocationArea(rest, rest);
+      const range = area && rawPhraseRange(rest, area.area);
+      rest = range && range.start > 0 ? rest.slice(range.start) : '';
+    }
+    rest = rest.replace(/^[\s,.:;!&+/-]+|[\s,.:;!&+/-]+$/g, '');
+    if (!rest || !/\p{L}/u.test(rest)) return '';
+    // Sisa judul yang panjang tanpa area atau kota yang dikenali kemungkinan besar bukan lokasi.
+    if (rest.split(/\s+/).length > 6 && !findLocationArea(rest, rest) && !mentionedCities(rest).length) return '';
+    return rest;
+  }
+
+  // Lokasi dari baris "Lokasi: ...", "Alamat: ..." atau baris yang diawali 📍.
+  function locationFromLines(entries) {
+    for (const entry of entries.slice(1)) {
+      const labeled = entry.text.match(/^(?:lokasi|alamat|location|address)\b\s*[:=-]?\s*(.+)$/i);
+      let value = labeled ? labeled[1] : entry.pin ? entry.text : '';
+      value = value.replace(/^di\s+/i, '').trim();
+      if (!value || value.length > 120) continue;
+      if (/^(?:strategis|dekat|bagus|premium|nyaman|aman|sangat|super|oke|ok|tenang|asri|elite?|cocok|pinggir|tepi|tengah|pusat|jarang|langka|bebas|bisa|cuma|hanya|hny|lengkap|hubungi|menyusul|survey|survei|dm|chat|wa|rahasia|via)\b/i.test(value)) continue;
+      return value;
+    }
+    return '';
+  }
+
   function parseListing(raw) {
-    const text = String(raw || '');
-    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const entries = String(raw || '').split(/\r?\n/).map(cleanListingLine).filter((entry) => entry.text)
+      .flatMap((entry) => expandSpecLine(entry.text).map((item) => ({ text: item, bullet: entry.bullet, pin: entry.pin })));
+    const lines = entries.map((entry) => entry.text);
+    const text = lines.join('\n');
     const firstLine = lines[0] || '';
-    const parsed = { propertyType: detectPropertyType(firstLine || text), listingType: '', propertyStatus: '', coBroke: false, locationQuery: '' };
-    if (/\b(dijual|jual)\b/i.test(firstLine || text)) parsed.listingType = 'Jual';
-    else if (/\b(disewakan|disewa|sewa)\b/i.test(firstLine || text)) parsed.listingType = 'Sewa';
-    if (/\b(baru|new property)\b/i.test(firstLine || text)) parsed.propertyStatus = 'Baru';
-    else if (/\b(second|bekas|seken)\b/i.test(firstLine || text)) parsed.propertyStatus = 'Second';
+    const warnings = [];
     const locationMatch = firstLine.match(/\b(?:di|in)\s+(.+)$/i);
-    if (locationMatch) {
-      parsed.locationRaw = locationMatch[1].replace(/[,.!?;]+$/g, '').trim();
+    // Tipe dan status hanya dibaca dari judul sebelum lokasi, supaya "di Tanah Mas"
+    // atau "di Villa Meruya" tidak dianggap tipe Tanah/Villa.
+    const titlePart = locationMatch ? firstLine.slice(0, locationMatch.index) : firstLine;
+    const parsed = { propertyType: detectPropertyType(titlePart), listingType: '', propertyStatus: '', coBroke: false, locationQuery: '' };
+    if (/\b(dijual|jual)\b/i.test(firstLine)) parsed.listingType = 'Jual';
+    else if (/\b(disewakan|disewa|sewa)\b/i.test(firstLine)) parsed.listingType = 'Sewa';
+    // Status Baru di Rumah123 berarti properti baru dari developer. Kata "baru" pada judul
+    // (Rumah Baru, Kebayoran Baru) tidak mengubah status, jadi preset Second tetap dipakai.
+    if (/\b(second|bekas|seken)\b/i.test(titlePart)) parsed.propertyStatus = 'Second';
+    // Lokasi: "di ..." pada judul; bila tidak ada, baris "Lokasi:"/📍, lalu sisa judul WhatsApp
+    // seperti "DIJUAL RUMAH BERINGIN NGALIYAN SEMARANG".
+    const locationRaw = locationMatch
+      ? locationMatch[1]
+      : locationFromLines(entries) || (parsed.listingType || parsed.propertyType ? locationFromTitle(firstLine) : '');
+    if (locationRaw) {
+      parsed.locationRaw = locationRaw.replace(/[,.!?;]+$/g, '').trim();
       parsed.locationQuery = normalizeLocationQuery(parsed.locationRaw);
       parsed.street = deriveStreetName(parsed.locationRaw);
     }
@@ -866,7 +1488,13 @@
     const area = (labelPattern) => {
       const line = lineValue(labelPattern);
       const remainder = line.replace(labelPattern, '').trim().replace(/^[:=]\s*/, '');
-      if (/^\d[\d.,]*\s*[x×]\s*\d/i.test(remainder)) return null;
+      const dimensions = remainder.match(/^(\d[\d.,]*)\s*[x×]\s*(\d[\d.,]*)/i);
+      if (dimensions) {
+        // "Luas Tanah 10x20" berarti 200 m²; ukuran panjang/lebar tetap dibaca terpisah.
+        const width = parseLocalizedNumber(dimensions[1], false);
+        const length = parseLocalizedNumber(dimensions[2], false);
+        return width != null && length != null ? Number((width * length).toFixed(2)) : null;
+      }
       const match = line.match(/([\d][\d.,]*)/);
       return match ? parseLocalizedNumber(match[1], false) : null;
     };
@@ -888,7 +1516,7 @@
       return parseRoomCount(match[1]);
     };
 
-    const landArea = area(/^(?:luas\s*tanah|lt)\b/i);
+    let landArea = area(/^(?:luas\s*tanah|lt)\b/i);
     const explicitLandLength = landDimension(/^panjang(?:\s+(?:tanah|lt)\b)?/i);
     const explicitLandWidth = landDimension(/^lebar(?:\s+(?:tanah|lt)\b)?/i);
     const buildingLength = landDimension(/^panjang\s+bangunan\b/i);
@@ -899,7 +1527,20 @@
     const combinedDimensions = combinedDimensionLine.match(/(\d[\d.,]*)\s*[x×]\s*(\d[\d.,]*)/i);
     const landWidth = explicitLandWidth != null ? explicitLandWidth : combinedDimensions ? parseLocalizedNumber(combinedDimensions[1], false) : null;
     const landLength = explicitLandLength != null ? explicitLandLength : combinedDimensions ? parseLocalizedNumber(combinedDimensions[2], false) : null;
-    const buildingArea = area(/^(?:luas\s*bangunan|lb)\b/i);
+    let buildingArea = area(/^(?:luas\s*bangunan|lb)\b/i);
+    // "LT/LB 78" (satu angka untuk dua label): Tanah → Luas Tanah, Apartemen → Luas Bangunan,
+    // tipe lain dikosongkan dan diberi peringatan supaya angka tidak masuk ke field yang salah.
+    const ambiguousAreaLine = lines.find((line) => /^(?:lt\s*\/\s*lb|lb\s*\/\s*lt)\b/i.test(line));
+    if (ambiguousAreaLine) {
+      if (lineValue(/^(?:luas\s*tanah|lt)\b/i) === ambiguousAreaLine) landArea = null;
+      if (lineValue(/^(?:luas\s*bangunan|lb)\b/i) === ambiguousAreaLine) buildingArea = null;
+      const value = (ambiguousAreaLine.match(/\d[\d.,]*/) || [])[0];
+      const number = value ? parseLocalizedNumber(value, false) : null;
+      const type = normalizeText(parsed.propertyType);
+      if (number != null && type === 'tanah' && landArea == null) landArea = number;
+      else if (number != null && type === 'apartemen' && buildingArea == null) buildingArea = number;
+      else if (number != null) warnings.push({ field: 'landArea', message: 'LT/LB ' + value + ': hanya satu angka, isi Luas Tanah/Luas Bangunan manual.' });
+    }
     const apartmentNameLine = lineValue(/^(?:nama\s*apartemen|apartment\s*name|apartemen)\s*[:=]/i);
     const apartmentNameMatch = apartmentNameLine.match(/^(?:nama\s*apartemen|apartment\s*name|apartemen)\s*[:=]\s*(.+)$/i);
     const complexLine = lineValue(/^(?:komplek(?:\s*perumahan)?|kompleks(?:\s*perumahan)?|nama\s*komplek)\s*[:=]/i);
@@ -951,8 +1592,7 @@
       const labeledSource = waterLine.match(/^sumber\s*air\s*[:=-]\s*(.+)$/i) || waterLine.match(/^air\s*[:=-]\s*(.+)$/i);
       parsed.waterSourceRaw = labeledSource ? labeledSource[1].trim() : waterLine;
     }
-    const certificateLine = lineValue(/^(?:sertifikat|surat)\b/i);
-    const certificate = certificateLine ? parseCertificate(certificateLine) : '';
+    const certificate = lines.filter((line) => /^(?:sertifikat|surat)\b/i.test(line)).map(parseCertificate).find(Boolean) || '';
     if (certificate) parsed.certificate = certificate;
     const conditionLine = lineValue(/^(?:kondisi\s*properti|kondisi(?!\s*perabot))\b/i);
     const conditionText = normalizeText(conditionLine);
@@ -963,13 +1603,30 @@
     const furnishingText = normalizeText(furnishingLine || text);
     const furnishing = ['Semi Furnished', 'Unfurnished', 'Furnished'].find((value) => furnishingText.includes(normalizeText(value)));
     if (furnishing) parsed.furnishing = furnishing;
-    const directionLine = lineValue(/^(?:(?:arah\s*)?hadap|orientasi|menghadap)\b/i) || lines.find((line) => /\b(?:menghadap|arah\s*hadap)\b/i.test(line)) || '';
+    const directionLines = lines.filter((line) => /^(?:(?:arah\s*)?hadap|orientasi|menghadap)\b/i.test(line))
+      .concat(lines.filter((line) => /\b(?:menghadap|arah\s*hadap)\b/i.test(line)));
     const directions = ['Barat Daya', 'Barat Laut', 'Timur Laut', 'Tenggara', 'Selatan', 'Barat', 'Utara', 'Timur'];
-    const direction = directions.find((value) => normalizeText(directionLine).includes(normalizeText(value)));
+    // Arah yang disebut paling awal dipakai: "hadap barat & selatan" → Barat; "Timur Laut" tetap utuh.
+    const firstDirection = (line) => directions
+      .map((value) => ({ value, index: phrasePosition(line, value) }))
+      .filter((item) => item.index >= 0)
+      .sort((a, b) => a.index - b.index || b.value.length - a.value.length)
+      .map((item) => item.value)[0];
+    const direction = directionLines.map(firstDirection).find(Boolean);
     if (direction) parsed.direction = direction;
-    const floorsLine = lineValue(/^(?:jumlah\s*lantai|lantai)\b/i) || lines.find((line) => /\b\d+\s*lantai\b/i.test(line)) || '';
-    const floorsMatch = floorsLine.match(/(\d+)\s*lantai\b/i) || floorsLine.match(/(\d+)/);
-    if (floorsMatch) parsed.floors = Number(floorsMatch[1]);
+    // Baris "Lantai" harus diikuti angka jumlah lantai; "Lantai granit 60x60" adalah material lantai.
+    const floorsLine = lines.find((line) => /^(?:jumlah\s*lantai|lantai)\s*[:=]?\s*\d+(?:[.,]\d+)?(?!\s*[x×\d])/i.test(line))
+      || lines.find((line) => /\b\d+(?:[.,]\d+)?\s*lantai\b/i.test(line)) || '';
+    const floorsMatch = floorsLine.match(/(\d+(?:[.,]\d+)?)\s*lantai\b/i) || floorsLine.match(/(\d+(?:[.,]\d+)?)/);
+    if (floorsMatch) {
+      const floorsValue = Number(floorsMatch[1].replace(',', '.'));
+      if (Number.isFinite(floorsValue) && floorsValue > 0) {
+        parsed.floors = Math.ceil(floorsValue);
+        if (!Number.isInteger(floorsValue)) {
+          warnings.push({ field: 'floors', message: floorsMatch[1].replace('.', ',') + ' Lantai: Jumlah Lantai diisi ' + parsed.floors + '. Cek kembali.' });
+        }
+      }
+    }
     const storeyLine = lineValue(/^nomor\s*lantai\b/i);
     const storeyMatch = storeyLine.match(/(\d+)/);
     if (storeyMatch) {
@@ -977,8 +1634,28 @@
       else parsed.storey = Number(storeyMatch[1]);
     }
     const roadLine = lineValue(/^(?:lebar\s*jalan)\b/i);
-    const roadMatch = roadLine.match(/\b([1-4])\b/);
-    if (roadMatch) parsed.roadWidth = CONFIG.roadWidths[Number(roadMatch[1])][0];
+    if (roadLine) {
+      // Rumah123 memakai jumlah mobil. Angka meter tidak dikonversi; field dibiarkan "?" dan diberi peringatan.
+      const roadValue = roadLine.replace(/^lebar\s*jalan\s*[:=-]?\s*/i, '');
+      const cars = roadValue.match(/\b([1-4])\s*mobil\b/i);
+      const meters = roadValue.match(/(\d+(?:[.,]\d+)?)\s*(?:m|meter|mtr)\b/i);
+      const number = roadValue.match(/\b(\d+(?:[.,]\d+)?)/);
+      if (cars) parsed.roadWidth = CONFIG.roadWidths[Number(cars[1])][0];
+      else if (number && !meters && /^[1-4]$/.test(number[1])) parsed.roadWidth = CONFIG.roadWidths[Number(number[1])][0];
+      else if (meters || number) {
+        parsed.roadWidth = '';
+        warnings.push({ field: 'roadWidth', message: 'Lebar Jalan ' + (meters ? meters[1] + ' meter' : number[1]) + ': Rumah123 memakai jumlah mobil, pilih manual.' });
+      }
+    }
+    const countAfterLabel = (pattern) => {
+      const line = lines.find((item) => pattern.test(item) && /\d/.test(item.replace(pattern, ''))) || '';
+      const match = line.replace(pattern, '').match(/(\d+)/);
+      return match ? Number(match[1]) : null;
+    };
+    const garage = countAfterLabel(/^garasi\b/i);
+    const carport = countAfterLabel(/^carport\b/i);
+    if (garage != null) parsed.garage = garage;
+    if (carport != null) parsed.carport = carport;
     const imbLine = lineValue(/^imb\b/i);
     const imbValue = imbLine.replace(/^imb\s*[:=-]?\s*/i, '').trim();
     if (/^(?:ya|ada|tersedia|sudah|yes|true)$/i.test(imbValue)) parsed.imb = true;
@@ -1070,6 +1747,36 @@
       parsed.kostFacilities = CONFIG.kostFacilities.filter((name) => patterns[name].test(facilitiesText));
       parsed.kostFacilitiesTouched = true;
     }
+    if (!['ruko', 'gudang', 'kost', 'apartemen', 'tanah'].includes(normalizeText(parsed.propertyType))) {
+      // "Fasilitas: AC, CCTV" atau "Fasilitas:" diikuti daftar bullet di baris berikutnya.
+      const listAfterLabel = (pattern) => {
+        const index = entries.findIndex((entry) => pattern.test(entry.text));
+        if (index < 0) return '';
+        const inline = entries[index].text.replace(pattern, '').replace(/^\s*[:=-]\s*/, '').trim();
+        if (inline) return inline;
+        const items = [];
+        for (let next = index + 1; next < entries.length; next += 1) {
+          const entry = entries[next];
+          if (!entry.bullet || SPEC_LINE_START.test(entry.text) || /^fasilitas\b/i.test(entry.text) || entry.text.includes(':')) break;
+          items.push(entry.text);
+        }
+        return items.join(', ');
+      };
+      const matchNames = (names, patterns, source) => names.filter((name) => patterns[name] && patterns[name].test(source));
+      const houseText = listAfterLabel(/^fasilitas(?!\s*(?:perumahan|lingkungan|komplek|kompleks|cluster|umum)\b)(?:\s*(?:rumah|properti|unit))?\b/i);
+      const residentialText = listAfterLabel(/^fasilitas\s*(?:perumahan|lingkungan|komplek|kompleks|cluster|umum)\b/i);
+      const roomFound = houseText ? matchNames(CONFIG.roomFacilities, ROOM_FACILITY_PATTERNS, houseText) : [];
+      const residentialFound = (residentialText ? matchNames(CONFIG.residentialFacilities, RESIDENTIAL_FACILITY_PATTERNS, residentialText) : [])
+        .concat(houseText ? matchNames(RESIDENTIAL_ONLY_FACILITIES, RESIDENTIAL_FACILITY_PATTERNS, houseText) : []);
+      if (roomFound.length) {
+        parsed.roomFacilities = CONFIG.roomFacilities.filter((name) => CONFIG.defaults.roomFacilities.includes(name) || roomFound.includes(name));
+        parsed.roomFacilitiesTouched = true;
+      }
+      if (residentialFound.length) {
+        parsed.residentialFacilities = CONFIG.residentialFacilities.filter((name) => CONFIG.defaults.residentialFacilities.includes(name) || residentialFound.includes(name));
+        parsed.residentialFacilitiesTouched = true;
+      }
+    }
     const paymentMethodsLine = lineValue(/^metode\s*pembayaran\b/i);
     if (paymentMethodsLine) {
       const paymentText = paymentMethodsLine.replace(/^metode\s*pembayaran\s*[:=-]?\s*/i, '');
@@ -1088,6 +1795,7 @@
     if (price.price != null) parsed.price = price.price;
     if (price.priceUnit) parsed.priceUnit = price.priceUnit;
     if (price.priceType && normalizeText(parsed.propertyType) !== 'kost') parsed.priceType = price.priceType;
+    if (price.rentPeriod) parsed.rentPeriod = price.rentPeriod;
     parsed.negotiable = price.negotiable === true;
     const explicitCoBroke = text.match(/co[\s-]?broke\s*[:=]?\s*(ya|tidak|yes|no|true|false|1|0)/i);
     if (/\b(tanpa co[\s-]?broke|tidak co[\s-]?broke|no co[\s-]?broke)\b/i.test(text)) parsed.coBroke = false;
@@ -1099,7 +1807,14 @@
     if (descriptionMarker >= 0) {
       parsed.description = lines.slice(descriptionMarker).join('\n').replace(/^(deskripsi|description)\s*:\s*/i, '').trim();
     }
+    if (warnings.length) parsed.parseWarnings = warnings;
     return parsed;
+  }
+
+  // Peringatan parser yang masih berlaku; hilang bila field tersebut sudah diisi manual di Quick Fill.
+  function activeParseWarnings() {
+    const warnings = (state.parsedListing && state.parsedListing.parseWarnings) || [];
+    return warnings.filter((warning) => !Object.prototype.hasOwnProperty.call(state.manualOverrides || {}, warning.field));
   }
 
   function resolveData() {
@@ -1107,7 +1822,7 @@
       ? { certificate: 'Lainnya', condition: 'Bagus', furnishing: 'Unfurnished', coBroke: false }
       : CONFIG.preset;
     const defaults = Object.assign({}, CONFIG.defaults, presetDefaults);
-    const parsed = Object.fromEntries(Object.entries(state.parsedListing || {}).filter(([, value]) => value != null && value !== ''));
+    const parsed = Object.fromEntries(Object.entries(state.parsedListing || {}).filter(([key, value]) => (key === 'roadWidth' && value != null) || (value != null && value !== '')));
     const overrides = Object.fromEntries(Object.entries(state.manualOverrides || {}).filter(([key, value]) => (key === 'roadWidth' && value != null) || (value != null && !(typeof value === 'string' && value.trim() === ''))));
     const data = Object.assign({}, defaults, parsed, overrides);
     if (['ruko', 'gudang', 'kost'].includes(normalizeText(data.propertyType))
@@ -1121,35 +1836,113 @@
     return data;
   }
 
+  // Merapikan potongan lokasi untuk judul: buang nomor rumah, blok, RT/RW, label kelurahan/
+  // kecamatan/kota/kabupaten, provinsi, dan harga; huruf kapital semua atau kecil semua dirapikan.
+  function cleanTitleLocationChunk(chunk) {
+    const cleaned = String(chunk || '')
+      .replace(/[()[\]{}"“”]/g, ' ')
+      .replace(/\b(?:dijual|disewakan|disewa|jual|sewa)\b/gi, ' ')
+      .replace(/^\s*di\s+/i, '')
+      .replace(/\bno\.?\s*\d+[a-z]?\b/gi, ' ')
+      .replace(/\bblok\s+[a-z0-9-]+\b/gi, ' ')
+      .replace(/\brt\.?\s*\d+(?:\s*\/\s*rw\.?\s*\d+)?\b|\brw\.?\s*\d+\b/gi, ' ')
+      .replace(/\b(?:kelurahan|kecamatan|kabupaten|provinsi|kel|kec|kab|kota)\b\.?/gi, ' ')
+      .replace(/\b(?:jawa\s+tengah|jateng|indonesia)\b/gi, ' ')
+      .replace(/(?:\brp\.?\s*)?\b\d[\d.,]*\s*(?:triliun|trilyun|milyard?|miliy?ar|m|juta|jt|ribu|rb)\b/gi, ' ')
+      .replace(/\bjl\.?(?=\s*\p{L})\s*/giu, 'Jl. ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s.,;:!?-]+|[\s.,;:!?-]+$/g, '');
+    return cleaned.split(' ').filter(Boolean).map((word) => {
+      if (/^jl\.$/i.test(word)) return 'Jl.';
+      const letters = word.replace(/[^\p{L}]/gu, '');
+      if (!letters) return word;
+      if (letters === letters.toUpperCase() && letters.length <= 3) return word;
+      if (letters === letters.toUpperCase() || letters === letters.toLowerCase()) return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      return word;
+    }).join(' ');
+  }
+
+  // Lokasi judul = Area + Lokasi dari teks listing, urut sesuai teks, misalnya
+  // "Taman Brotojoyo Semarang Utara" atau "Rowosari Tembalang Semarang". Nama perumahan/jalan
+  // yang tidak ada di direktori tetap dipakai. Hasilnya dibagi per bagian (nama perumahan, area,
+  // kota) supaya bila judul terlalu panjang, bagian paling belakang dilewati utuh.
+  function titleLocationParts(data) {
+    const raw = String(data.locationRaw || '').replace(/[.!?;]+$/g, '').trim();
+    const manualArea = String(state.manualOverrides && state.manualOverrides.locationQuery || '').trim();
+    const autoArea = state.parsedListing && state.parsedListing.locationQuery;
+    const chunks = raw.split(/\s*[,;|]\s*|\s+[-–—]\s+/).map(cleanTitleLocationChunk).filter(Boolean);
+    const cleaned = chunks.join(' ');
+    const mainRecord = findLocationArea(manualArea || data.locationQuery || cleaned, cleaned);
+    const mainCity = normalizeText(mainRecord ? mainRecord.city : (mentionedCities(cleaned)[0] || prefs.defaultCity || ''));
+    let parts = [];
+    chunks.forEach((chunk) => {
+      // Batas bagian: nama area dari direktori di kota yang sama dan nama kota.
+      const names = locationAreaMatches(chunk).filter((match) => !mainCity || match.cityNormalized === mainCity).map((match) => match.area);
+      if (mainCity) names.push(cityDisplayName(mainCity) || mainCity);
+      const ranges = names.flatMap((name) => allPhraseRanges(chunk, name))
+        .sort((a, b) => a.start - b.start || b.end - a.end);
+      let position = 0;
+      const pieces = [];
+      ranges.forEach((range) => {
+        if (range.start < position) return;
+        const gap = chunk.slice(position, range.start).trim();
+        // Kata yang tidak dikenali menempel ke bagian sebelumnya: "Plamongan Hijau".
+        if (gap && pieces.length && pieces[pieces.length - 1].known) pieces[pieces.length - 1].text += ' ' + gap;
+        else if (gap) pieces.push({ text: gap, known: false });
+        pieces.push({ text: chunk.slice(range.start, range.end), known: true });
+        position = range.end;
+      });
+      const tail = chunk.slice(position).trim();
+      if (tail && pieces.length && pieces[pieces.length - 1].known) pieces[pieces.length - 1].text += ' ' + tail;
+      else if (tail) pieces.push({ text: tail, known: false });
+      parts.push(...pieces.map((piece) => piece.text));
+    });
+    // Bagian yang sama tidak diulang: "Gunungpati ... Gunungpati", "Semarang Indah Semarang".
+    const seen = [];
+    parts = parts.filter((part) => {
+      const key = normalizeText(part);
+      if (!key || seen.some((item) => phrasePosition(item, key) >= 0)) return false;
+      seen.push(key);
+      return true;
+    });
+    if (manualArea) {
+      // Area yang diganti manual menggantikan area hasil parse; Lokasi lainnya tetap dipakai.
+      parts = parts.filter((part) => normalizeText(part) !== normalizeText(autoArea));
+      if (!parts.some((part) => phrasePosition(part, manualArea) >= 0)) parts.unshift(manualArea);
+    } else if (data.locationQuery && !raw) {
+      parts.unshift(data.locationQuery);
+    }
+    return parts;
+  }
+
   function buildAutoTitle(data) {
     const type = data.propertyType || 'Rumah';
     const floors = Number(data.floors);
     const base = type + (normalizeText(type) !== 'apartemen' && Number.isFinite(floors) && floors > 1 ? ' ' + floors + ' Lantai' : '');
-    const manualLocation = state.manualOverrides && state.manualOverrides.locationQuery;
-    const location = String(manualLocation ? data.locationQuery : (data.locationRaw || data.locationQuery) || '').replace(/\b(dijual|disewa|jual|sewa)\b/ig, '').replace(/[,]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[.!?;]+$/g, '');
-    const benefits = Array.from(new Set([...(state.selectedUSP || []), ...(state.descriptionHighlights || []), ...(state.customHighlights || [])]))
-      .map((item) => String(item || '').trim()).filter(Boolean);
     const limit = 65;
+    // Lokasi diprioritaskan. Bila judul lebih dari 65 karakter, bagian lokasi paling belakang
+    // dilewati utuh (tidak dipotong di tengah kata).
+    const parts = titleLocationParts(data);
+    while (parts.length && (base + ' di ' + parts.join(' ')).length > limit) parts.pop();
+    const suffix = parts.length ? ' di ' + parts.join(' ') : '';
+    const benefits = benefitItems(true);
     let title = base;
     for (const benefit of benefits) {
-      const candidate = title + ' ' + benefit;
-      if (candidate.length + (location ? 4 + location.length : 0) <= limit) title = candidate;
+      if ((title + ' ' + benefit + suffix).length <= limit) title += ' ' + benefit;
     }
-    if (location) {
-      const suffix = ' di ' + location;
-      if ((title + suffix).length <= limit) title += suffix;
-      else {
-        const available = Math.max(0, limit - title.length - 4);
-        if (available >= 8) title += ' di ' + location.slice(0, available).trim();
-      }
-    }
-    return title.slice(0, limit).trim();
+    return (title + suffix).trim();
   }
 
   function descriptionItems() {
-    const items = [];
-    if (state.settings.addUSPToDescription) items.push(...state.selectedUSP);
-    items.push(...state.descriptionHighlights, ...state.customHighlights);
+    return benefitItems(state.settings.addUSPToDescription);
+  }
+
+  // USP lalu highlight, tanpa duplikat. USP umum yang sudah diwakili highlight yang lebih spesifik
+  // tidak ditulis lagi: ada "Dekat Akses Tol Krapyak" berarti "Dekat Akses Tol" dilewati.
+  function benefitItems(includeUSP) {
+    const highlights = state.descriptionHighlights || [];
+    const covered = new Set(highlights.map(highlightUSP).filter(Boolean));
+    const items = (includeUSP ? (state.selectedUSP || []).filter((usp) => !covered.has(usp)) : []).concat(highlights);
     const seen = new Set();
     return items.map((item) => String(item || '').trim()).filter((item) => {
       const key = normalizeText(item);
@@ -1651,17 +2444,20 @@
     return result(field, value, ok, ok ? '' : 'Counter ' + label + ' tidak ditemukan atau tidak terverifikasi.', critical);
   }
 
-  function findSuggestion(query, scope) {
+  // query boleh berisi kota (mis. "Tanah Mas Semarang"); areaName adalah nama area yang dicari.
+  function findSuggestion(query, scope, areaName) {
     const tokens = normalizeText(query).split(/[^a-z0-9]+/).filter((part) => part.length > 1);
     if (!tokens.length) return null;
     const root = scope || document;
-    const expectedName = tokens[0];
+    const expectedName = normalizeText(areaName) || tokens[0];
+    const expectedTokens = expectedName.split(/[^a-z0-9]+/).filter((part) => part.length > 1);
+    const contextTokens = areaName ? tokens.filter((token) => !expectedTokens.includes(token)) : tokens.slice(1);
     const candidates = [];
     Array.from(root.querySelectorAll('.cursor-pointer,[role="option"],li,button')).filter(visible).forEach((row) => {
       const text = visibleText(row);
       if (!text || text.length > 320 || !/\barea\b/.test(text) || !tokens.every((token) => text.includes(token))) return;
       const name = normalizeText((row.querySelector('img[alt]') && row.querySelector('img[alt]').alt) || text.split(/\n/)[0]);
-      const score = name === normalizeText(query) ? 120 : name === expectedName ? 100 : name.startsWith(expectedName + ' ') ? 70 : name.startsWith(expectedName) ? 50 : 0;
+      const score = name === normalizeText(query) ? 120 : name === expectedName ? 110 : name.startsWith(expectedName + ' ') ? 70 : name.startsWith(expectedName) ? 50 : 0;
       candidates.push({ target: row, score, size: text.length });
     });
     Array.from(root.querySelectorAll('img[alt]')).filter((image) => visible(image)).forEach((image) => {
@@ -1677,10 +2473,11 @@
       if (!row || !visible(row)) return;
       const rowText = normalizeText((row.innerText || row.textContent || '') + ' ' + image.alt);
       const nameMatches = name === expectedName || name.startsWith(expectedName + ' ') || name.startsWith(expectedName);
-      const contextualMatch = tokens.slice(1).every((token) => rowText.includes(token));
+      const contextualMatch = contextTokens.every((token) => rowText.includes(token));
       const isArea = /\barea\b/.test(rowText);
       if (!nameMatches || (!isArea && !contextualMatch)) return;
-      const score = name === expectedName ? 100 : name.startsWith(expectedName + ' ') ? 70 : 50;
+      // Baris yang juga memuat kota yang dicari diutamakan.
+      const score = (name === expectedName ? 100 : name.startsWith(expectedName + ' ') ? 70 : 50) + (contextualMatch ? 5 : 0);
       candidates.push({ target: row, score, size: rowText.length });
     });
     candidates.sort((a, b) => b.score - a.score || a.size - b.size);
@@ -1815,21 +2612,22 @@
       const structuredOk = await fillStructuredLocation(query, data);
       return result('location', query, structuredOk, structuredOk ? '' : 'Popup pencarian lokasi tidak membuka input pencarian.', true);
     }
+    const searchText = locationSearchText(query, data);
     searchInput.focus();
-    setReactInput(searchInput, query, false);
+    setReactInput(searchInput, searchText, false);
     const popup = locationDropdown();
-    const appeared = await waitUntil(() => findSuggestion(query, popup), CONFIG.timeout);
-    const suggestion = appeared && findSuggestion(query, popup);
+    const appeared = await waitUntil(() => findSuggestion(searchText, popup, query), CONFIG.timeout);
+    const suggestion = appeared && findSuggestion(searchText, popup, query);
     if (!suggestion) {
       const structuredOk = await fillStructuredLocation(query, data);
-      return result('location', query, structuredOk, structuredOk ? '' : 'Suggestion lokasi tidak terdeteksi dan fallback Provinsi/Kota/Area gagal untuk "' + query + '".', true);
+      return result('location', searchText, structuredOk, structuredOk ? '' : 'Suggestion lokasi tidak terdeteksi dan fallback Provinsi/Kota/Area gagal untuk "' + searchText + '".', true);
     }
     clickElement(suggestion);
-    await waitUntil(() => !findSuggestion(query, locationDropdown()), 1800);
+    await waitUntil(() => !findSuggestion(searchText, locationDropdown(), query), 1800);
     let ok = await waitUntil(() => hasPopulatedLocation(), CONFIG.timeout);
     if (!ok) ok = await fillStructuredLocation(query, data);
-    if (ok) log('Memilih suggestion lokasi ' + query);
-    return result('location', query, ok, ok ? '' : 'Suggestion lokasi diklik, tetapi area belum dapat diverifikasi.', true);
+    if (ok) log('Memilih suggestion lokasi ' + searchText);
+    return result('location', searchText, ok, ok ? '' : 'Suggestion lokasi diklik, tetapi area belum dapat diverifikasi.', true);
   }
 
   function selectCertificate(certificate, propertyType) {
@@ -1957,8 +2755,32 @@
     return result('electricity', wanted, ok, ok ? '' : 'Daya listrik ' + wanted + 'W belum terkonfirmasi setelah dipilih.', false);
   }
 
+  // Sumber air gabungan ("PDAM + Sumur Bor"): Rumah123 hanya menerima satu pilihan, jadi sumber
+  // pertama yang dikenali yang dipakai.
+  function waterSourceParts(raw) {
+    return normalizeText(raw).replace(/^(?:sumber\s+)?air\s+/, '').split(/\s*(?:\+|&|\/|,|\bdan\b|\batau\b|\band\b)\s*/).map((part) => part.trim()).filter(Boolean);
+  }
+
   function mapWaterSource(raw) {
-    const text = normalizeText(raw).replace(/^air\s+/, '');
+    const whole = mapSingleWaterSource(raw);
+    if (whole) return whole;
+    for (const part of waterSourceParts(raw)) {
+      const value = mapSingleWaterSource(part);
+      if (value) return value;
+    }
+    return '';
+  }
+
+  function combinedWaterNote(raw) {
+    if (!raw || mapSingleWaterSource(raw)) return '';
+    const value = mapWaterSource(raw);
+    if (!value) return '';
+    const label = { PAM_OR_PDAM: 'PAM/PDAM', DRILL: 'Sumur Bor', PUMP: 'Sumur Pompa', INFILTRATION: 'Sumur Resapan', EXCAVATION: 'Sumur Galian' }[value] || value;
+    return 'Sumber air "' + String(raw).trim() + '": Rumah123 hanya menerima satu pilihan, diisi ' + label + '.';
+  }
+
+  function mapSingleWaterSource(raw) {
+    const text = normalizeText(raw).replace(/^(?:sumber\s+)?air\s+/, '');
     if (/^(pam|pdam|pam atau pdam)$/.test(text)) return 'PAM_OR_PDAM';
     if (/^(sumur bor|bor)$/.test(text)) return 'DRILL';
     if (/^(artetis|artesis|sumur artetis|sumur artesis)$/.test(text)) return 'DRILL';
@@ -1977,7 +2799,9 @@
     const select = queryVisible('[data-testid="waterSource"] select');
     if (!select) return result('waterSource', value, false, 'Field sumber air tidak ditemukan.', false);
     const ok = setNativeSelect(select, value);
-    return result('waterSource', value, ok, ok ? '' : 'Pilihan sumber air tidak tersedia.', false);
+    const note = manualValue ? '' : combinedWaterNote(raw);
+    if (ok && note) state.warnings.push(note);
+    return result('waterSource', value, ok, ok ? note : 'Pilihan sumber air tidak tersedia.', false);
   }
 
   function setCheckboxById(id, desired) {
@@ -2131,6 +2955,7 @@
             : isKost
               ? ['builtYear', 'renovationYear'].some((key) => data[key] != null && data[key] !== '') || Boolean(data.imb != null || data.kostRoomFacilitiesTouched || data.kostFacilitiesTouched || data.paymentMethodsTouched)
               : ['direction', 'electricity', 'waterSourceRaw', 'waterSource', 'roadWidth'].some((key) => data[key] != null && data[key] !== '') || Boolean(data.roomFacilitiesTouched || data.residentialFacilitiesTouched);
+    activeParseWarnings().forEach((warning) => result('parse:' + warning.field, '', false, warning.message, false));
     let locationReady = hasPopulatedLocation();
     if (data.locationQuery) {
       const locationResult = await fillLocation(data.locationQuery, data);
@@ -2225,7 +3050,37 @@
     if (locationReady) await fillStreet(data.street || '', data.locationQuery);
   }
 
-  function fillPriceAndCopy(data) {
+  const RENT_PERIOD_KEYWORDS = { Tahun: ['tahun', 'year'], Bulan: ['bulan', 'month'], Minggu: ['minggu', 'week'], Hari: ['hari', 'day'] };
+
+  // Selector periode sewa belum dipetakan dari DOM Rumah123, jadi dicari lewat teks pilihan
+  // (select berisi tahun/bulan, atau kartu/radio berlabel Per Tahun/Tahunan).
+  async function fillRentPeriod(period) {
+    const keywords = RENT_PERIOD_KEYWORDS[period];
+    if (!keywords) return null;
+    const label = 'Per ' + period;
+    const allKeywords = Object.values(RENT_PERIOD_KEYWORDS).flat();
+    const findPeriodSelect = () => Array.from(document.querySelectorAll('select')).filter(visible)
+      .find((select) => Array.from(select.options).some((option) => allKeywords.some((word) => normalizeText(option.textContent).includes(word)))) || null;
+    const select = findPeriodSelect();
+    if (select) {
+      const option = Array.from(select.options).find((item) => keywords.some((word) => normalizeText(item.textContent).includes(word)));
+      const ok = Boolean(option && await setNativeSelectVerified(select, option.value, findPeriodSelect));
+      if (ok) log('Setting periode sewa ' + label);
+      return result('rentPeriod', label, ok, ok ? '' : 'Periode sewa ' + label + ' tidak ditemukan pada pilihan Rumah123; pilih manual.', false);
+    }
+    const candidates = [label, 'Per' + period, period + 'an', '/' + period, period];
+    const choice = candidates.map((text) => findTextExact(text)).find(Boolean);
+    if (!choice) return result('rentPeriod', label, false, 'Field periode sewa tidak ditemukan; pilih ' + label + ' secara manual.', false);
+    if (!selectedState(choice)) clickElement(choice);
+    const ok = await waitUntil(() => {
+      const live = candidates.map((text) => findTextExact(text)).find(Boolean);
+      return Boolean(live && selectedState(live));
+    }, 1800);
+    if (ok) log('Setting periode sewa ' + label);
+    return result('rentPeriod', label, ok, ok ? '' : 'Periode sewa ' + label + ' diklik tetapi belum terverifikasi; cek manual.', false);
+  }
+
+  async function fillPriceAndCopy(data) {
     if (['tanah', 'ruko', 'gudang'].includes(normalizeText(data.propertyType)) && data.priceType) {
       const typeSelect = queryVisible('[data-testid="priceUnit"] select');
       const ok = typeSelect ? setNativeSelect(typeSelect, data.priceType) : false;
@@ -2247,6 +3102,10 @@
       const unitSelect = priceBox.querySelector('select');
       const ok = unitSelect ? selectByText(unitSelect, data.priceUnit) : false;
       result('priceUnit', data.priceUnit, ok, ok ? '' : 'Satuan harga ' + data.priceUnit + ' tidak tersedia.', false);
+    }
+    if (data.listingType === 'Sewa') {
+      if (data.rentPeriod) await fillRentPeriod(data.rentPeriod);
+      else result('rentPeriod', '', false, 'Periode sewa tidak disebut di listing; isi di Quick Fill atau pilih manual di Rumah123.', false);
     }
     const nego = document.getElementById('Bisa Nego');
     if (nego) {
@@ -2278,7 +3137,7 @@
     const data = resolveData();
     if (page === 'category') await fillCategory(data);
     else if (page === 'specification') await fillSpecification(data);
-    else if (page === 'price') fillPriceAndCopy(data);
+    else if (page === 'price') await fillPriceAndCopy(data);
     else result('page', page, false, 'Halaman Rumah123 belum dikenali; tidak ada field yang diubah.', false);
     if (page === 'category' && !document.getElementById('isCoBroke')) {
       // Page category can omit optional co-broke on some listing types.
@@ -2388,12 +3247,13 @@
         .body{overflow:auto;padding:8px 10px 12px} details{border:1px solid #e1e5e9;border-radius:7px;margin:0 0 8px;background:#fff} summary{cursor:pointer;padding:7px 8px;font-weight:700;color:#164e63} .section{padding:0 8px 8px}
         label.field{display:block;font-size:12px;margin:5px 0 2px;color:#4a5560} input[type=text],input[type=number],textarea,select{width:100%;border:1px solid #bbc3cc;border-radius:5px;padding:6px 7px;background:#fff;color:#202124;font:inherit} textarea{resize:vertical;min-height:75px} textarea.small{min-height:55px}
         button.action{border:0;border-radius:5px;padding:7px 9px;background:#0e7490;color:white;font-weight:650;cursor:pointer;margin:4px 3px 2px 0} button.secondary{background:#e8eef1;color:#164e63} button.danger{background:#fff0ed;color:#9e2a16}
-        .row{display:grid;grid-template-columns:1fr 1fr;gap:7px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.check{display:block;margin:5px 0;font-size:12px}.check input{vertical-align:middle}.seg{display:flex;gap:4px;margin:4px 0 7px}.seg button{flex:1;border:1px solid #bbc3cc;border-radius:5px;background:white;padding:6px;cursor:pointer}.seg button.active{background:#164e63;color:#fff;border-color:#164e63}.muted{color:#66727d;font-size:11px}.warning{padding:6px 7px;margin:4px 0;background:#fff4d5;border-radius:5px;color:#714b00;font-size:12px}.error{background:#ffebe8;color:#922b21}.facts{margin:0;padding-left:17px}.facts li{margin:2px 0}.chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#e7f2f5;border-radius:12px;padding:3px 7px;font-size:11px}.chip button{border:0;background:none;color:#8b1f17;cursor:pointer;font-weight:bold}.preview{min-height:85px;background:#f7f8fa}.log{max-height:130px;overflow:auto;background:#f7f8fa;padding:5px;font:10px/1.35 ui-monospace,monospace;white-space:pre-wrap}.status{padding:6px;background:#eef6f7;border-radius:5px;margin:5px 0;font-size:12px}.collapsed .body{display:none}.help{font-size:11px;color:#66727d}.actions{display:flex;flex-wrap:wrap;align-items:center}
+        .row{display:grid;grid-template-columns:1fr 1fr;gap:7px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.check{display:block;margin:5px 0;font-size:12px}.check input{vertical-align:middle}.seg{display:flex;gap:4px;margin:4px 0 7px}.seg button{flex:1;border:1px solid #bbc3cc;border-radius:5px;background:white;padding:6px;cursor:pointer}.seg button.active{background:#164e63;color:#fff;border-color:#164e63}.muted{color:#66727d;font-size:11px}.warning{padding:6px 7px;margin:4px 0;background:#fff4d5;border-radius:5px;color:#714b00;font-size:12px}.error{background:#ffebe8;color:#922b21}.facts{margin:0;padding-left:17px}.facts li{margin:2px 0}.chips{display:flex;flex-wrap:wrap;gap:5px}.chip{background:#e7f2f5;border-radius:12px;padding:3px 7px;font-size:11px}.chip button{border:0;background:none;color:#8b1f17;cursor:pointer;font-weight:bold}.preview{min-height:85px;background:#f7f8fa}.log{max-height:130px;overflow:auto;background:#f7f8fa;padding:5px;font:10px/1.35 ui-monospace,monospace;white-space:pre-wrap}.status{padding:6px;background:#eef6f7;border-radius:5px;margin:5px 0;font-size:12px}.collapsed .body{display:none}.help{font-size:11px;color:#66727d}.actions{display:flex;flex-wrap:wrap;align-items:center}.hl{display:flex;align-items:center;justify-content:space-between;gap:6px}.hl button{border:0;background:none;color:#8b1f17;cursor:pointer;font-weight:bold;font-size:14px}
       </style>
       <div class="panel" id="panel">
         <header><span>🏠 HEPI Rumah123 Helper v${VERSION}</span><button id="collapse" title="Ciutkan panel">−</button></header>
         <div class="body">
           <div class="row"><label class="field">Preset<select id="preset"><option>Rumah Second Semarang</option><option value="none">Tanpa preset</option></select></label><label class="field">Tipe Properti<select id="q-propertyType"><option value="">(tidak diubah)</option>${CONFIG.propertyTypes.map((x) => '<option>' + x + '</option>').join('')}</select></label></div>
+          <label class="field">Kota default (ditambahkan ke pencarian lokasi)<input type="text" id="pref-defaultCity" placeholder="Semarang"></label>
           <details open><summary>LISTING</summary><div class="section"><label class="field">Data listing mentah</label><textarea id="raw" placeholder="Paste data dari owner/WhatsApp"></textarea><div class="actions"><button class="action" id="parse">Parse Listing</button><button class="action secondary" id="clear">Clear State</button></div><div class="help">Foto harus diunggah manual. Script tidak mengklik Simpan Iklan.</div></div></details>
           <details open><summary>PARSED DATA</summary><div class="section" id="parsed"></div></details>
           <details open><summary>QUICK FILL</summary><div class="section">
@@ -2436,6 +3296,7 @@
             <div class="help" id="apartment-manual-fields" style="display:none">Tipe Studio, Mezanin, Fasilitas Apartemen, Peralatan, dan Metode Pembayaran diisi langsung pada form Rumah123.</div>
             <div class="row"><label class="field">Harga<input type="text" inputmode="decimal" id="q-price" placeholder="Contoh: 1,8"></label><label class="field">Satuan harga<select id="q-priceUnit"><option value="">(tidak diubah)</option><option>Ribu</option><option>Juta</option><option>Miliar</option><option>Triliun</option></select></label></div>
             <label class="field" id="price-type-field" style="display:none">Tipe Harga<select id="q-priceType"><option value="">(tidak diubah)</option><option value="TOTAL">Total</option><option value="PER_SQUAREMETER">/m²</option></select></label>
+            <label class="field" id="rent-period-field" style="display:none">Periode sewa<select id="q-rentPeriod"><option value="">(tidak diubah)</option>${Object.keys(RENT_PERIOD_KEYWORDS).map((period) => '<option value="' + period + '">Per ' + period + '</option>').join('')}</select></label>
             <label class="check"><input type="checkbox" id="q-negotiable"> Bisa Nego</label><label class="check"><input type="checkbox" id="q-coBroke"> Co-broke</label>
             <label class="field">Judul iklan<input type="text" id="q-title"></label>
             <label class="field">Deskripsi / teks listing</label><textarea class="small" id="original-description" placeholder="Otomatis diisi dari Data listing mentah setelah Parse Listing"></textarea>
@@ -2443,7 +3304,7 @@
           </div></details>
           <details open><summary>USP UTAMA</summary><div class="section" id="usp-main"></div></details>
           <details><summary>Tampilkan USP lainnya</summary><div class="section" id="usp-more"></div></details>
-          <details><summary>DESCRIPTION HIGHLIGHTS</summary><div class="section" id="highlights"></div></details>
+          <details><summary>DESCRIPTION HIGHLIGHTS</summary><div class="section"><div id="highlights"></div><label class="field">Tambah highlight (tersimpan untuk listing berikutnya)</label><div class="row"><input id="custom-highlight" type="text" placeholder="Contoh: 5 Menit UNDIP"><button class="action secondary" type="button" id="add-custom">+ Tambah</button></div></div></details>
           <details open><summary>DESCRIPTION PREVIEW</summary><div class="section"><label class="check"><input type="checkbox" id="add-usp-description"> Tambahkan USP Rumah123 ke deskripsi</label><label class="field">Preview Deskripsi Final</label><textarea id="preview" class="preview" readonly></textarea><div id="description-warning"></div></div></details>
           <details><summary>LQS HELPER</summary><div class="section" id="lqs"></div></details>
           <div id="status" class="status"></div>
@@ -2464,8 +3325,9 @@
     byId('debug').checked = state.debug;
     byId('add-usp-description').checked = state.settings.addUSPToDescription;
     byId('original-description').value = state.settings.originalDescription || '';
+    byId('pref-defaultCity').value = prefs.defaultCity || '';
     const data = resolveData();
-    const fields = ['propertyType', 'listingType', 'propertyStatus', 'locationQuery', 'street', 'certificate', 'apartmentName', 'complexName', 'landArea', 'landLength', 'landWidth', 'buildingArea', 'buildingLength', 'buildingWidth', 'storey', 'electricity', 'bedrooms', 'helperBedrooms', 'bathrooms', 'helperBathrooms', 'floors', 'builtYear', 'renovationYear', 'scenery', 'garage', 'carport', 'furnishing', 'condition', 'direction', 'price', 'priceUnit', 'priceType', 'title'];
+    const fields = ['propertyType', 'listingType', 'propertyStatus', 'locationQuery', 'street', 'certificate', 'apartmentName', 'complexName', 'landArea', 'landLength', 'landWidth', 'buildingArea', 'buildingLength', 'buildingWidth', 'storey', 'electricity', 'bedrooms', 'helperBedrooms', 'bathrooms', 'helperBathrooms', 'floors', 'builtYear', 'renovationYear', 'scenery', 'garage', 'carport', 'furnishing', 'condition', 'direction', 'price', 'priceUnit', 'priceType', 'rentPeriod', 'title'];
     fields.forEach((field) => {
       const control = byId('q-' + field);
       if (!control) return;
@@ -2494,15 +3356,16 @@
       // manually selected highlights belong to the previous property.
       state.manualOverrides = {};
       state.selectedUSPTouched = false;
-      state.selectedUSP = Array.from(new Set(defaultUSPsForType(state.parsedListing.propertyType || CONFIG.preset.propertyType).concat(state.parsedListing.selectedUSP || [])));
       state.descriptionHighlights = [];
-      state.customHighlights = [];
+      state.areaPreset = null;
+      applyAreaPreset();
+      state.selectedUSP = autoUSPs(currentPropertyType(), state.parsedListing, state.areaPreset);
       state.settings.originalDescription = state.rawListing.trim();
       clearResults();
       setWarnings([]);
       saveState();
       hydratePanel();
-      const parsedKeys = ['propertyType', 'listingType', 'propertyStatus', 'locationRaw', 'apartmentName', 'complexName', 'landArea', 'landLength', 'landWidth', 'buildingArea', 'buildingLength', 'buildingWidth', 'bedrooms', 'helperBedrooms', 'bathrooms', 'helperBathrooms', 'electricity', 'waterSourceRaw', 'certificate', 'condition', 'furnishing', 'direction', 'floors', 'storey', 'builtYear', 'renovationYear', 'scenery', 'imb', 'rukoFacilities', 'warehouseFacilities', 'kostRoomFacilities', 'kostFacilities', 'paymentMethods', 'roadWidth', 'price', 'priceUnit', 'priceType', 'negotiable', 'description', 'selectedUSP'];
+      const parsedKeys = ['propertyType', 'listingType', 'propertyStatus', 'locationRaw', 'apartmentName', 'complexName', 'landArea', 'landLength', 'landWidth', 'buildingArea', 'buildingLength', 'buildingWidth', 'bedrooms', 'helperBedrooms', 'bathrooms', 'helperBathrooms', 'garage', 'carport', 'electricity', 'waterSourceRaw', 'certificate', 'condition', 'furnishing', 'direction', 'floors', 'storey', 'builtYear', 'renovationYear', 'scenery', 'imb', 'roomFacilities', 'residentialFacilities', 'rukoFacilities', 'warehouseFacilities', 'kostRoomFacilities', 'kostFacilities', 'paymentMethods', 'roadWidth', 'price', 'priceUnit', 'priceType', 'rentPeriod', 'negotiable', 'description', 'selectedUSP'];
       const found = parsedKeys.filter((key) => {
         const value = state.parsedListing[key];
         if (key === 'negotiable' && state.parsedListing.price == null) return false;
@@ -2514,6 +3377,8 @@
         result('parse', '', false, message, false);
       } else {
         log('Parse selesai (' + state.rawListing.length + ' karakter). Field terdeteksi: ' + (found.length ? found.join(', ') : 'tidak ada'));
+        activeParseWarnings().forEach((warning) => log(warning.message, 'warn'));
+        if (state.areaPreset) logAreaPreset();
         if (!found.length) result('parse', '', false, 'Parser belum mengenali data dari teks ini. Pastikan teks mentah memuat label seperti Luas Tanah, Kamar Tidur, atau Harga.', false);
       }
       updatePanel();
@@ -2527,8 +3392,8 @@
       updatePanel();
       log('Local state dibersihkan. Field listing pada halaman tidak dihapus.');
     });
-    const map = { 'q-propertyType': 'propertyType', 'q-listingType': 'listingType', 'q-propertyStatus': 'propertyStatus', 'q-locationQuery': 'locationQuery', 'q-street': 'street', 'q-certificate': 'certificate', 'q-apartmentName': 'apartmentName', 'q-complexName': 'complexName', 'q-landArea': 'landArea', 'q-landLength': 'landLength', 'q-landWidth': 'landWidth', 'q-buildingArea': 'buildingArea', 'q-buildingLength': 'buildingLength', 'q-buildingWidth': 'buildingWidth', 'q-storey': 'storey', 'q-electricity': 'electricity', 'q-bedrooms': 'bedrooms', 'q-helperBedrooms': 'helperBedrooms', 'q-bathrooms': 'bathrooms', 'q-helperBathrooms': 'helperBathrooms', 'q-floors': 'floors', 'q-builtYear': 'builtYear', 'q-renovationYear': 'renovationYear', 'q-scenery': 'scenery', 'q-garage': 'garage', 'q-carport': 'carport', 'q-furnishing': 'furnishing', 'q-condition': 'condition', 'q-direction': 'direction', 'q-price': 'price', 'q-priceUnit': 'priceUnit', 'q-priceType': 'priceType', 'q-title': 'title' };
-    Object.keys(map).forEach((id) => byId(id).addEventListener(id === 'q-price' || id === 'q-priceType' || id === 'q-scenery' ? 'change' : 'input', () => {
+    const map = { 'q-propertyType': 'propertyType', 'q-listingType': 'listingType', 'q-propertyStatus': 'propertyStatus', 'q-locationQuery': 'locationQuery', 'q-street': 'street', 'q-certificate': 'certificate', 'q-apartmentName': 'apartmentName', 'q-complexName': 'complexName', 'q-landArea': 'landArea', 'q-landLength': 'landLength', 'q-landWidth': 'landWidth', 'q-buildingArea': 'buildingArea', 'q-buildingLength': 'buildingLength', 'q-buildingWidth': 'buildingWidth', 'q-storey': 'storey', 'q-electricity': 'electricity', 'q-bedrooms': 'bedrooms', 'q-helperBedrooms': 'helperBedrooms', 'q-bathrooms': 'bathrooms', 'q-helperBathrooms': 'helperBathrooms', 'q-floors': 'floors', 'q-builtYear': 'builtYear', 'q-renovationYear': 'renovationYear', 'q-scenery': 'scenery', 'q-garage': 'garage', 'q-carport': 'carport', 'q-furnishing': 'furnishing', 'q-condition': 'condition', 'q-direction': 'direction', 'q-price': 'price', 'q-priceUnit': 'priceUnit', 'q-priceType': 'priceType', 'q-rentPeriod': 'rentPeriod', 'q-title': 'title' };
+    Object.keys(map).forEach((id) => byId(id).addEventListener(['q-price', 'q-priceType', 'q-scenery', 'q-rentPeriod'].includes(id) ? 'change' : 'input', () => {
       const control = byId(id);
       let value = control.value;
       if (map[id] === 'price') {
@@ -2544,8 +3409,9 @@
       state.manualOverrides[map[id]] = value;
       if (map[id] === 'propertyType' && !state.selectedUSPTouched) {
         const propertyType = value || state.parsedListing.propertyType || (state.preset === 'none' ? '' : CONFIG.preset.propertyType);
-        state.selectedUSP = Array.from(new Set(defaultUSPsForType(propertyType).concat(state.parsedListing.selectedUSP || [])));
+        state.selectedUSP = autoUSPs(propertyType, state.parsedListing, state.areaPreset);
       }
+      if (['locationQuery', 'complexName', 'apartmentName'].includes(map[id]) && applyAreaPreset()) logAreaPreset();
       saveState();
       updatePanel();
     }));
@@ -2591,7 +3457,8 @@
         const key = residential ? 'residentialFacilities' : 'roomFacilities';
         const attr = residential ? 'residentialFacility' : 'roomFacility';
         const defaults = residential ? CONFIG.defaults.residentialFacilities : CONFIG.defaults.roomFacilities;
-        const values = new Set(Object.prototype.hasOwnProperty.call(state.manualOverrides, key) ? state.manualOverrides[key] : defaults);
+        // Mulai dari nilai yang sedang tampil (hasil parse atau default), bukan selalu default.
+        const values = new Set(Object.prototype.hasOwnProperty.call(state.manualOverrides, key) ? state.manualOverrides[key] : (resolveData()[key] || defaults));
         if (checkbox.checked) values.add(checkbox.dataset[attr]); else values.delete(checkbox.dataset[attr]);
         state.manualOverrides[key] = Array.from(values);
         state.manualOverrides[key + 'Touched'] = true;
@@ -2607,22 +3474,33 @@
       saveState();
       updatePanel();
     });
+    byId('pref-defaultCity').addEventListener('input', () => { prefs.defaultCity = byId('pref-defaultCity').value.replace(/\s+/g, ' ').trim(); savePrefs(); });
+    const addCustomHighlight = () => {
+      const input = byId('custom-highlight');
+      const label = addHighlightOption(input.value);
+      if (!label) return;
+      if (!state.descriptionHighlights.includes(label)) state.descriptionHighlights.push(label);
+      input.value = '';
+      savePrefs();
+      saveState();
+      updatePanel();
+    };
+    byId('add-custom').addEventListener('click', addCustomHighlight);
+    byId('custom-highlight').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      addCustomHighlight();
+    });
     byId('highlights').addEventListener('click', (event) => {
-      if (event.target.id === 'add-custom') {
-        const input = byId('custom-highlight');
-        const value = input.value.trim();
-        if (value && !state.customHighlights.includes(value)) state.customHighlights.push(value);
-        input.value = '';
-        saveState();
-        updatePanel();
-      }
       const remove = event.target.closest('[data-remove-highlight]');
-      if (remove) {
-        const index = Number(remove.dataset.removeHighlight);
-        state.customHighlights.splice(index, 1);
-        saveState();
-        updatePanel();
-      }
+      if (!remove) return;
+      const label = prefs.highlightOptions[Number(remove.dataset.removeHighlight)];
+      if (label == null) return;
+      prefs.highlightOptions = prefs.highlightOptions.filter((item) => item !== label);
+      state.descriptionHighlights = state.descriptionHighlights.filter((item) => item !== label);
+      savePrefs();
+      saveState();
+      updatePanel();
     });
     byId('fill').addEventListener('click', () => fillCurrentPage());
     byId('next').addEventListener('click', () => fillAndNext());
@@ -2652,6 +3530,7 @@
     const isCommercialProperty = isRuko || isWarehouse;
     byId('land-dimensions').style.display = isLand || isCommercialProperty ? 'grid' : 'none';
     byId('price-type-field').style.display = isLand || isCommercialProperty ? 'block' : 'none';
+    byId('rent-period-field').style.display = data.listingType === 'Sewa' ? 'block' : 'none';
     byId('land-area-field').style.display = isApartment ? 'none' : '';
     byId('electricity-field').style.display = isKost ? 'none' : '';
     byId('apartment-name-field').style.display = isApartment ? 'block' : 'none';
@@ -2679,17 +3558,19 @@
     byId('house-facility-fields').style.display = isApartment || isLand || isCommercialProperty || isKost ? 'none' : '';
     byId('q-floor-label').textContent = isApartment ? 'Nomor Lantai' : 'Jumlah Lantai';
     byId('q-bedroom-label').textContent = isKost ? 'Jumlah Kamar' : 'Kamar Tidur';
-    const keys = [['Tipe', 'propertyType'], ['Iklan', 'listingType'], ['Lokasi', 'locationRaw'], ['Nama Apartemen', 'apartmentName'], ['Komplek Perumahan', 'complexName'], ['LT', 'landArea'], ['Panjang Tanah', 'landLength'], ['Lebar Tanah', 'landWidth'], ['LB', 'buildingArea'], ['Panjang Bangunan', 'buildingLength'], ['Lebar Bangunan', 'buildingWidth'], [isApartment ? 'Nomor Lantai' : 'Jumlah Lantai', 'floors'], ['Nomor Lantai', 'storey'], ['Tahun Dibangun', 'builtYear'], ['Tahun Direnovasi', 'renovationYear'], ['Pemandangan', 'scenery'], [isKost ? 'Jumlah Kamar' : 'KT', 'bedrooms'], ['KT pembantu', 'helperBedrooms'], ['KM', 'bathrooms'], ['KM pembantu', 'helperBathrooms'], ['Listrik', 'electricity'], ['Sumber air', 'waterSourceRaw'], ['IMB', 'imb'], ['Fasilitas Ruko', 'rukoFacilities'], ['Fasilitas Gudang', 'warehouseFacilities'], ['Fasilitas Kamar Kost', 'kostRoomFacilities'], ['Fasilitas Kost', 'kostFacilities'], ['Metode Pembayaran', 'paymentMethods'], ['Sertifikat', 'certificate'], ['Hadap', 'direction'], ['Harga', 'price'], ['Tipe Harga', 'priceType'], ['Nego', 'negotiable'], ['Co-broke', 'coBroke']];
+    const keys = [['Tipe', 'propertyType'], ['Iklan', 'listingType'], ['Lokasi', 'locationRaw'], ['Nama Apartemen', 'apartmentName'], ['Komplek Perumahan', 'complexName'], ['LT', 'landArea'], ['Panjang Tanah', 'landLength'], ['Lebar Tanah', 'landWidth'], ['LB', 'buildingArea'], ['Panjang Bangunan', 'buildingLength'], ['Lebar Bangunan', 'buildingWidth'], [isApartment ? 'Nomor Lantai' : 'Jumlah Lantai', 'floors'], ['Nomor Lantai', 'storey'], ['Tahun Dibangun', 'builtYear'], ['Tahun Direnovasi', 'renovationYear'], ['Pemandangan', 'scenery'], [isKost ? 'Jumlah Kamar' : 'KT', 'bedrooms'], ['KT pembantu', 'helperBedrooms'], ['KM', 'bathrooms'], ['KM pembantu', 'helperBathrooms'], ['Garasi', 'garage'], ['Carport', 'carport'], ['Listrik', 'electricity'], ['Sumber air', 'waterSourceRaw'], ['IMB', 'imb'], ['Fasilitas Rumah', 'roomFacilities'], ['Fasilitas Perumahan', 'residentialFacilities'], ['Fasilitas Ruko', 'rukoFacilities'], ['Fasilitas Gudang', 'warehouseFacilities'], ['Fasilitas Kamar Kost', 'kostRoomFacilities'], ['Fasilitas Kost', 'kostFacilities'], ['Metode Pembayaran', 'paymentMethods'], ['Sertifikat', 'certificate'], ['Hadap', 'direction'], ['Harga', 'price'], ['Tipe Harga', 'priceType'], ['Periode sewa', 'rentPeriod'], ['Nego', 'negotiable'], ['Co-broke', 'coBroke']];
     const facts = keys.filter(([, key]) => parsed[key] != null && parsed[key] !== '').map(([label, key]) => {
       const displayValue = key === 'price'
         ? formatPriceAmount(parsed[key]) + (parsed.priceUnit ? ' ' + parsed.priceUnit : '')
         : key === 'priceType' ? (parsed.priceType === 'PER_SQUAREMETER' ? '/m²' : 'Total')
+        : key === 'rentPeriod' ? 'Per ' + parsed.rentPeriod
         : key === 'scenery' ? ((CONFIG.sceneries.find(([value]) => value === parsed.scenery) || [null, parsed.scenery])[1])
         : Array.isArray(parsed[key]) ? parsed[key].join(', ')
         : parsed[key] === true ? 'Ya' : parsed[key] === false ? 'Tidak' : parsed[key];
       return '<li><b>' + escapeHTML(label) + ':</b> ' + escapeHTML(displayValue) + '</li>';
     });
-    byId('parsed').innerHTML = facts.length ? '<ul class="facts">' + facts.join('') + '</ul>' : '<span class="muted">Belum diparse.</span>';
+    const parseWarningMarkup = activeParseWarnings().map((warning) => '<div class="warning">⚠ ' + escapeHTML(warning.message) + '</div>').join('');
+    byId('parsed').innerHTML = (facts.length ? '<ul class="facts">' + facts.join('') + '</ul>' : '<span class="muted">Belum diparse.</span>') + parseWarningMarkup;
     byId('usp-main').innerHTML = selectedUSPMarkup(CONFIG.mainUSP, 'main');
     byId('usp-more').innerHTML = selectedUSPMarkup(CONFIG.moreUSP, 'more');
     const roomFacilities = CONFIG.roomFacilities;
@@ -2709,9 +3590,17 @@
     const selectedKostFacilities = data.kostFacilities || [];
     byId('kost-facilities').innerHTML = CONFIG.kostFacilities.map((name) => '<label class="check"><input type="checkbox" data-kost-facility="' + escapeHTML(name) + '" ' + (selectedKostFacilities.includes(name) ? 'checked' : '') + '> ' + escapeHTML(name) + '</label>').join('');
     byId('kost-payment-methods').innerHTML = CONFIG.kostPaymentMethods.map((name) => '<label class="check"><input type="checkbox" data-kost-payment="' + escapeHTML(name) + '" ' + ((data.paymentMethods || []).includes(name) ? 'checked' : '') + '> ' + escapeHTML(name) + '</label>').join('');
-    const highlights = CONFIG.highlights.map((label) => '<label class="check"><input type="checkbox" data-highlight="' + escapeHTML(label) + '" ' + (state.descriptionHighlights.includes(label) ? 'checked' : '') + '> ' + escapeHTML(label) + '</label>').join('');
-    const custom = state.customHighlights.map((label, index) => '<span class="chip">' + escapeHTML(label) + ' <button type="button" data-remove-highlight="' + index + '" aria-label="Hapus highlight">×</button></span>').join('');
-    byId('highlights').innerHTML = highlights + '<label class="field">Highlight custom</label><div class="row"><input id="custom-highlight" type="text" placeholder="Contoh: 5 Menit UNDIP"><button class="action secondary" type="button" id="add-custom">+ Tambah</button></div><div class="chips">' + custom + '</div>';
+    // Highlight preset area (dan pilihan lain yang tidak ada di daftar tersimpan) tampil di atas
+    // daftar tersimpan; hanya berlaku untuk listing ini, jadi tanpa tombol hapus.
+    const savedHighlightKeys = new Set(prefs.highlightOptions.map(normalizeText));
+    const extraHighlights = Array.from(new Set((state.areaPreset ? state.areaPreset.highlights : []).concat(state.descriptionHighlights)))
+      .filter((label) => !savedHighlightKeys.has(normalizeText(label)));
+    const highlightCheck = (label) => '<label class="check"><input type="checkbox" data-highlight="' + escapeHTML(label) + '" ' + (state.descriptionHighlights.includes(label) ? 'checked' : '') + '> ' + escapeHTML(label) + '</label>';
+    const presetMarkup = state.areaPreset ? '<div class="muted">Preset area: ' + escapeHTML(state.areaPreset.area) + '</div>' : '';
+    const presetHighlights = state.areaPreset ? state.areaPreset.highlights : [];
+    const extraMarkup = extraHighlights.map((label) => '<div class="hl">' + highlightCheck(label) + '<span class="muted">' + (presetHighlights.includes(label) ? 'preset' : 'listing ini') + '</span></div>').join('');
+    const savedMarkup = prefs.highlightOptions.map((label, index) => '<div class="hl">' + highlightCheck(label) + '<button type="button" data-remove-highlight="' + index + '" title="Hapus dari daftar" aria-label="Hapus ' + escapeHTML(label) + ' dari daftar">×</button></div>').join('');
+    byId('highlights').innerHTML = presetMarkup + extraMarkup + savedMarkup || '<span class="muted">Belum ada highlight tersimpan.</span>';
     const description = buildDescription();
     byId('preview').value = description.value;
     byId('description-warning').innerHTML = description.warning ? '<div class="warning">⚠ ' + escapeHTML(description.warning) + '</div>' : '';
@@ -2721,6 +3610,8 @@
     const waterWarn = data.waterSourceRaw && !data.waterSource && !mapWaterSource(data.waterSourceRaw);
     const warningMarkup = [];
     if (waterWarn) warningMarkup.push('⚠ “' + escapeHTML(data.waterSourceRaw) + '” tidak memiliki exact mapping sumber air.');
+    const waterNote = !data.waterSource && combinedWaterNote(data.waterSourceRaw);
+    if (waterNote && !state.warnings.includes(waterNote)) warningMarkup.push('⚠ ' + escapeHTML(waterNote));
     state.warnings.forEach((warning) => warningMarkup.push('⚠ ' + escapeHTML(warning)));
     if (warningMarkup.length) byId('status').innerHTML = warningMarkup.map((item) => '<div class="warning">' + item + '</div>').join('');
     else {
