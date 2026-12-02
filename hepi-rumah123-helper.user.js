@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HEPI Rumah123 Helper
 // @namespace    https://hepi.local/userscripts
-// @version      1.9.1
+// @version      1.9.2
 // @description  Bantu mengisi listing Rumah123 melalui DOM/UI. Tidak pernah menyimpan atau menerbitkan iklan.
 // @updateURL    https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/SamuelYudiGunawan/rumah123helper/master/hepi-rumah123-helper.user.js
@@ -1472,16 +1472,30 @@
   }
 
   // Lokasi dari baris "Lokasi: ...", "Alamat: ..." atau baris yang diawali 📍.
+  // Isi "lokasi" yang sebenarnya keterangan, bukan nama tempat ("strategis", "dekat tol", "hubungi").
+  const LOCATION_JUNK = /^(?:strategis|dekat|bagus|premium|nyaman|aman|sangat|super|oke|ok|tenang|asri|elite?|cocok|pinggir|tepi|tengah|pusat|jarang|langka|bebas|bisa|cuma|hanya|hny|lengkap|hubungi|menyusul|survey|survei|dm|chat|wa|rahasia|via|lokasi)\b/i;
+
   function locationFromLines(entries) {
     for (const entry of entries.slice(1)) {
       const labeled = entry.text.match(/^(?:lokasi|alamat|location|address)\b\s*[:=-]?\s*(.+)$/i);
       let value = labeled ? labeled[1] : entry.pin ? entry.text : '';
       value = value.replace(/^di\s+/i, '').trim();
       if (!value || value.length > 120) continue;
-      if (/^(?:strategis|dekat|bagus|premium|nyaman|aman|sangat|super|oke|ok|tenang|asri|elite?|cocok|pinggir|tepi|tengah|pusat|jarang|langka|bebas|bisa|cuma|hanya|hny|lengkap|hubungi|menyusul|survey|survei|dm|chat|wa|rahasia|via)\b/i.test(value)) continue;
+      if (LOCATION_JUNK.test(value)) continue;
       return value;
     }
     return '';
+  }
+
+  // Judul yang terpotong ke baris berikutnya: "Dijual Rumah bangunan baru" lalu
+  // "di Bukit Kencana Jaya Meteseh Semarang", atau judul yang berakhir dengan "di".
+  function locationFromNextLine(entries, firstLine) {
+    const next = entries[1] ? entries[1].text : '';
+    if (!next) return '';
+    const match = /\b(?:di|in)\s*$/i.test(firstLine) ? [null, next] : next.match(/^(?:di|in)\s+(.+)$/i);
+    const value = match ? match[1].trim() : '';
+    if (!value || value.length > 120 || LOCATION_JUNK.test(value)) return '';
+    return value;
   }
 
   function parseListing(raw) {
@@ -1489,23 +1503,27 @@
       .flatMap((entry) => expandSpecLine(entry.text).map((item) => ({ text: item, bullet: entry.bullet, pin: entry.pin })));
     const lines = entries.map((entry) => entry.text);
     const text = lines.join('\n');
-    const firstLine = lines[0] || '';
+    // "Di jual"/"Di sewakan" yang ditulis terpisah disatukan dulu, supaya "di" itu tidak
+    // dianggap awal lokasi.
+    const firstLine = (lines[0] || '').replace(/\b(di)\s+(jual|sewakan|sewa|kontrakan)\b/gi, '$1$2');
     const warnings = [];
     const locationMatch = firstLine.match(/\b(?:di|in)\s+(.+)$/i);
+    const trailingDi = firstLine.match(/\s+(?:di|in)\s*$/i);
     // Tipe dan status hanya dibaca dari judul sebelum lokasi, supaya "di Tanah Mas"
     // atau "di Villa Meruya" tidak dianggap tipe Tanah/Villa.
-    const titlePart = locationMatch ? firstLine.slice(0, locationMatch.index) : firstLine;
+    const titlePart = locationMatch ? firstLine.slice(0, locationMatch.index) : trailingDi ? firstLine.slice(0, trailingDi.index) : firstLine;
     const parsed = { propertyType: detectPropertyType(titlePart), listingType: '', propertyStatus: '', coBroke: false, locationQuery: '' };
     if (/\b(dijual|jual)\b/i.test(firstLine)) parsed.listingType = 'Jual';
     else if (/\b(disewakan|disewa|sewa)\b/i.test(firstLine)) parsed.listingType = 'Sewa';
     // Status Baru di Rumah123 berarti properti baru dari developer. Kata "baru" pada judul
     // (Rumah Baru, Kebayoran Baru) tidak mengubah status, jadi preset Second tetap dipakai.
     if (/\b(second|bekas|seken)\b/i.test(titlePart)) parsed.propertyStatus = 'Second';
-    // Lokasi: "di ..." pada judul; bila tidak ada, baris "Lokasi:"/📍, lalu sisa judul WhatsApp
-    // seperti "DIJUAL RUMAH BERINGIN NGALIYAN SEMARANG".
+    // Lokasi: "di ..." pada judul; bila tidak ada, baris kedua yang diawali "di ...", baris
+    // "Lokasi:"/📍, lalu sisa judul WhatsApp seperti "DIJUAL RUMAH BERINGIN NGALIYAN SEMARANG".
+    const looksLikeTitle = Boolean(parsed.listingType || parsed.propertyType);
     const locationRaw = locationMatch
       ? locationMatch[1]
-      : locationFromLines(entries) || (parsed.listingType || parsed.propertyType ? locationFromTitle(firstLine) : '');
+      : (looksLikeTitle && locationFromNextLine(entries, firstLine)) || locationFromLines(entries) || (looksLikeTitle ? locationFromTitle(firstLine) : '');
     if (locationRaw) {
       parsed.locationRaw = locationRaw.replace(/[,.!?;]+$/g, '').trim();
       parsed.locationQuery = normalizeLocationQuery(parsed.locationRaw);
